@@ -2,9 +2,6 @@
   "name": "yin-yang-paws",
   "private": true,
   "packageManager": "pnpm@12.21.0",
-  "engines": {
-    "node": ">=22"
-  },
   "scripts": {
     "build": "pnpm --filter @paws/client build",
     "typecheck": "pnpm -r typecheck",
