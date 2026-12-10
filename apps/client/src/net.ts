@@ -17,6 +17,26 @@ import {
   type WorldState,
 } from "@paws/sim";
 
+const DEFAULT_PROD_WS_ORIGIN = "wss://yin-yang-paws.lovey-chat-archives.workers.dev";
+
+function resolveWsOrigin(): string {
+  const envOrigin = (import.meta as unknown as { env?: Record<string, string | undefined> })
+    .env?.VITE_WS_ORIGIN;
+  if (envOrigin) {
+    return envOrigin.replace(/\/$/, "");
+  }
+  const host = window.location.hostname;
+  const isSameOriginWorkerOrLocal =
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host.endsWith(".workers.dev");
+  if (isSameOriginWorkerOrLocal) {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}`;
+  }
+  return DEFAULT_PROD_WS_ORIGIN;
+}
+
 export interface WorldPingMarker {
   active: boolean;
   slot: number;
@@ -77,8 +97,7 @@ export class OnlineRoomClient {
 
   private openSocket(): void {
     if (this.manualClose || !this.roomCode) return;
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${window.location.host}/ws/${encodeURIComponent(
+    const url = `${resolveWsOrigin()}/ws/${encodeURIComponent(
       this.roomCode,
     )}?token=${this.reconnectToken}`;
 
