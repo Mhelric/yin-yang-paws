@@ -1,0 +1,21 @@
+{
+  "name": "yin-yang-paws",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm --filter @paws/client build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "lint": "pnpm -r typecheck",
+    "dev:client": "pnpm --filter @paws/client dev",
+    "dev:worker": "pnpm --filter @paws/worker dev",
+    "start:demo": "pnpm build && pnpm --filter @paws/worker dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}
