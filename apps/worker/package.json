@@ -1,0 +1,18 @@
+{
+  "name": "@paws/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "types": "wrangler types",
+    "dev": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@paws/sim": "workspace:*"
+  },
+  "devDependencies": {
+    "wrangler": "^4.4.0"
+  }
+}
