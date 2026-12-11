@@ -1,16 +1,33 @@
 import {
+  AIM_ANGLES,
+  AIM_DEFAULT,
+  AIM_HOLD_THRESHOLD,
+  AIM_REPEAT_TICKS,
+  ANIM_AIM,
+  ANIM_BOOP,
+  ANIM_BUBBLE,
+  ANIM_CARRIED,
   ANIM_FALL,
   ANIM_HUG,
   ANIM_IDLE,
   ANIM_JUMP,
   ANIM_RUN,
+  ANIM_SLEEP,
+  ANIM_SPLAT,
   ANIM_SWIM,
   ANIM_VICTORY,
+  BOOP_MAX_HOLD,
+  BOOP_PUSH,
+  BOOP_RANGE_SUB,
   BTN_ACTION,
-  BTN_HUG,
+  BTN_DOWN,
   BTN_JUMP,
   BTN_LEFT,
+  BTN_PURR,
   BTN_RIGHT,
+  BTN_UP,
+  BUBBLE_MIN_TICKS,
+  BUBBLE_SPEED,
   CAT_ACCEL_AIR,
   CAT_ACCEL_GROUND,
   CAT_CARRY_SPEED,
@@ -19,36 +36,77 @@ import {
   CAT_H,
   CAT_MAX_SPEED,
   CAT_SWIM_SPEED,
+  CAT_THROW_VX,
+  CAT_THROW_VY,
   CAT_W,
+  CMD_BUBBLE,
+  CMD_RESTART_ALL,
+  CMD_RESTART_LANTERN,
   COYOTE_FRAMES,
   EGG_CRACKED,
-  EGG_CRACK_IMPACT_VY,
+  EGG_CRACK_FALL_PX,
   EGG_GRAVITY,
   EGG_H,
   EGG_HATCHED,
+  EGG_HOP_EVERY,
   EGG_INTACT,
+  EGG_LONELY_TICKS,
   EGG_MAX_FALL,
   EGG_SHATTERED,
+  EGG_THROW_VX,
+  EGG_THROW_VY,
   EGG_W,
-  EGG_WATER_FLOAT_LIMIT,
-  EVT_CAT0_JUMP,
-  EVT_CAT1_JUMP,
-  EVT_CHECKPOINT,
-  EVT_EGG_CRACK,
-  EVT_EGG_MEND,
-  EVT_EGG_SHATTER,
-  EVT_GRAB,
-  EVT_HUG_START,
-  EVT_MIDAIR_CATCH,
-  EVT_NONE,
-  EVT_SPLASH,
-  EVT_SWITCH_OPEN,
-  EVT_THROW,
-  EVT_VICTORY,
+  EGG_WATER_TICKS,
+  EV2_CROW_BONK,
+  EV2_CROW_CAW,
+  EV2_CROW_DEFEAT,
+  EV2_CROW_DIVE,
+  EV2_CROW_SNATCH,
+  EV2_CROW_STUN,
+  EV2_DROP,
+  EV2_EGG_DIZZY,
+  EV2_HATCH_START,
+  EV2_LADDER,
+  EV2_PULLEY,
+  EV2_SINK,
+  EV2_TOSS_CAT,
+  EV_BELL,
+  EV_BOOP,
+  EV_BUBBLE,
+  EV_CATCH,
+  EV_CHECKPOINT,
+  EV_CRACK,
+  EV_CRUMBLE,
+  EV_DOOR,
+  EV_EGG_HOP,
+  EV_FISH,
+  EV_GRAB,
+  EV_HUG,
+  EV_JUMP0,
+  EV_JUMP1,
+  EV_LAND0,
+  EV_LAND1,
+  EV_LANTERN,
+  EV_MEND,
+  EV_PHOTO,
+  EV_PLATE_ON,
+  EV_POP,
+  EV_RESET,
+  EV_SEESAW,
+  EV_SHATTER,
+  EV_SPLASH,
+  EV_SPLAT0,
+  EV_SPLAT1,
+  EV_STEP0,
+  EV_STEP1,
+  EV_SWAP,
+  EV_THROW,
+  EV_VICTORY,
   GRAVITY,
+  GRAVITY_APEX,
   GRAVITY_WATER,
-  HOLDER_CAT0,
-  HOLDER_CAT1,
+  HOLDER_BUBBLE,
+  HOLDER_CROW,
   HOLDER_NONE,
   HUG_MEND_TICKS,
   HUG_RANGE_SUB,
@@ -59,1086 +117,1711 @@ import {
   MAX_FALL_SPEED,
   MAX_WATER_SINK,
   SHATTER_RESPAWN_TICKS,
+  SPLAT_FALL_PX,
+  SPLAT_TICKS,
   SUB,
-  THROW_CAT_UP_VY,
-  THROW_CAT_VX,
-  THROW_CAT_VY,
-  THROW_EGG_UP_VY,
-  THROW_EGG_VX,
-  THROW_EGG_VY,
-  TILE_BAMBOO_PLAT,
-  TILE_EARTH,
-  TILE_GRASS_TOP,
-  TILE_MOSS_CUSHION,
-  TILE_SPIKE,
-  TILE_STONE,
-  TILE_SUB,
-  TILE_WATER_DEEP,
-  TILE_WATER_TOP,
+  THROW_COOLDOWN,
+  THROW_NO_AUTOCATCH_TICKS,
+  TILE_SHIFT,
+  T_MOSS,
   WIND_ACCEL_Y,
   WIND_MAX_RISE_CAT,
   WIND_MAX_RISE_EGG,
 } from "./constants";
-import type { CatState, GateState, LevelDef, RaftState, WorldState } from "./types";
+import {
+  type Runtime,
+  boxOverlap,
+  depenetrate,
+  getRuntime,
+  inWaterAt,
+  inWind,
+  moveH,
+  moveV,
+  needMet,
+  overlapsSolid,
+  refreshPlatforms,
+  solidFor,
+  tileAt,
+  touchesThorns,
+} from "./collide";
+import type { CatState, LevelDef, WorldState } from "./types";
+import { copyWorldState, createWorldState } from "./world";
 
-function makeCat(id: 0 | 1, x: number, y: number): CatState {
-  return {
-    id,
-    x,
-    y,
-    vx: 0,
-    vy: 0,
-    facing: 1,
-    grounded: false,
-    inWater: false,
-    onCat: false,
-    carriedBy: HOLDER_NONE,
-    carryingCat: HOLDER_NONE,
-    coyoteTimer: 0,
-    jumpBufferTimer: 0,
-    actionHoldTicks: 0,
-    prevButtons: 0,
-    anim: ANIM_IDLE,
-    animTick: 0,
-    hugging: false,
-    throwCooldown: 0,
-  };
+const posScratch = { x: 0, y: 0 };
+
+function abs(v: number): number {
+  return v < 0 ? -v : v;
 }
 
-export function createWorldState(level: LevelDef): WorldState {
-  const cp = level.checkpoints[0];
-  const gates: GateState[] = level.gates.map((g) => ({
-    ...g,
-    y: g.yClosed,
-    latched: false,
-    active: false,
-  }));
-  const rafts: RaftState[] = level.rafts.map((r) => ({
-    ...r,
-    x: r.xStart,
-    vx: 0,
-    powered: false,
-  }));
-
-  return {
-    tick: 0,
-    cats: [makeCat(0, cp.spawn0X, cp.spawn0Y), makeCat(1, cp.spawn1X, cp.spawn1Y)],
-    egg: {
-      x: cp.eggSpawnX,
-      y: cp.eggSpawnY,
-      vx: 0,
-      vy: 0,
-      state: EGG_INTACT,
-      holder: HOLDER_NONE,
-      lastThrower: HOLDER_NONE,
-      airborneFromThrow: false,
-      grounded: false,
-      inWaterTicks: 0,
-      shatterTimer: 0,
-      mendTicks: 0,
-      wobbleTick: 0,
-    },
-    gates,
-    rafts,
-    platePressed: new Uint8Array(level.plates.length),
-    activeCheckpoint: 0,
-    hugMendProgress: 0,
-    completed: false,
-    completionTick: 0,
-    midAirCatches: 0,
-    hugsShared: 0,
-    cracksMended: 0,
-    resetsCount: 0,
-    events: EVT_NONE,
-  };
+function approach(v: number, target: number, step: number): number {
+  if (v < target) return v + step > target ? target : v + step;
+  if (v > target) return v - step < target ? target : v - step;
+  return v;
 }
 
-export function copyWorldState(src: WorldState, dst: WorldState): void {
-  dst.tick = src.tick;
+function catCenterX(c: CatState): number {
+  return c.x + (CAT_W >> 1);
+}
+
+function catCenterY(c: CatState): number {
+  return c.y + (CAT_H >> 1);
+}
+
+// ============================================================================
+// Reset helpers
+// ============================================================================
+
+export function resetToCheckpoint(w: WorldState, level: LevelDef): void {
+  const cp = level.checkpoints[w.checkpoint] ?? level.checkpoints[0];
+  const spawn = [
+    [cp.spawn0X, cp.spawn0Y],
+    [cp.spawn1X, cp.spawn1Y],
+  ];
   for (let i = 0; i < 2; i++) {
-    const sc = src.cats[i];
-    const dc = dst.cats[i];
-    dc.x = sc.x;
-    dc.y = sc.y;
-    dc.vx = sc.vx;
-    dc.vy = sc.vy;
-    dc.facing = sc.facing;
-    dc.grounded = sc.grounded;
-    dc.inWater = sc.inWater;
-    dc.onCat = sc.onCat;
-    dc.carriedBy = sc.carriedBy;
-    dc.carryingCat = sc.carryingCat;
-    dc.coyoteTimer = sc.coyoteTimer;
-    dc.jumpBufferTimer = sc.jumpBufferTimer;
-    dc.actionHoldTicks = sc.actionHoldTicks;
-    dc.prevButtons = sc.prevButtons;
-    dc.anim = sc.anim;
-    dc.animTick = sc.animTick;
-    dc.hugging = sc.hugging;
-    dc.throwCooldown = sc.throwCooldown;
+    const c = w.cats[i];
+    c.x = spawn[i][0];
+    c.y = spawn[i][1];
+    c.vx = 0;
+    c.vy = 0;
+    c.facing = i === 0 ? 1 : -1;
+    c.grounded = 0;
+    c.inWater = 0;
+    c.onCat = 0;
+    c.carriedBy = HOLDER_NONE;
+    c.carrying = HOLDER_NONE;
+    c.actionHold = 0;
+    c.purrHold = 0;
+    c.hugging = 0;
+    c.throwCooldown = 0;
+    c.splat = 0;
+    c.bubble = 0;
+    c.bubbleTicks = 0;
+    c.airTopY = c.y;
+    c.groundRef = 0;
+    c.idleTicks = 0;
   }
-  const se = src.egg;
-  const de = dst.egg;
-  de.x = se.x;
-  de.y = se.y;
-  de.vx = se.vx;
-  de.vy = se.vy;
-  de.state = se.state;
-  de.holder = se.holder;
-  de.lastThrower = se.lastThrower;
-  de.airborneFromThrow = se.airborneFromThrow;
-  de.grounded = se.grounded;
-  de.inWaterTicks = se.inWaterTicks;
-  de.shatterTimer = se.shatterTimer;
-  de.mendTicks = se.mendTicks;
-  de.wobbleTick = se.wobbleTick;
-
-  for (let i = 0; i < src.gates.length; i++) {
-    dst.gates[i].y = src.gates[i].y;
-    dst.gates[i].latched = src.gates[i].latched;
-    dst.gates[i].active = src.gates[i].active;
+  const e = w.egg;
+  e.x = cp.eggX;
+  e.y = cp.eggY;
+  e.vx = 0;
+  e.vy = 0;
+  e.state = EGG_INTACT;
+  e.holder = HOLDER_NONE;
+  e.lastThrower = HOLDER_NONE;
+  e.airborne = 0;
+  e.noCatch = 0;
+  e.grounded = 0;
+  e.inWaterTicks = 0;
+  e.shatterTimer = 0;
+  e.aloneTicks = 0;
+  e.hopTimer = 0;
+  e.throwChain = 0;
+  e.dizzy = 0;
+  e.groundRef = 0;
+  e.topY = e.y;
+  w.hugMend = 0;
+  // Reset transient props so nothing stays stuck
+  for (let i = 0; i < w.movers.length; i++) {
+    const m = level.movers[i];
+    const s = w.movers[i];
+    if (m.mode === 1) continue;
+    s.x = m.x;
+    s.y = m.y;
+    s.vx = 0;
+    s.vy = 0;
+    s.dir = 1;
+    s.pause = 0;
   }
-  for (let i = 0; i < src.rafts.length; i++) {
-    dst.rafts[i].x = src.rafts[i].x;
-    dst.rafts[i].vx = src.rafts[i].vx;
-    dst.rafts[i].powered = src.rafts[i].powered;
+  for (const s of w.pulleys) {
+    s.t = 0;
+    s.vt = 0;
   }
-  dst.platePressed.set(src.platePressed);
-  dst.activeCheckpoint = src.activeCheckpoint;
-  dst.hugMendProgress = src.hugMendProgress;
-  dst.completed = src.completed;
-  dst.completionTick = src.completionTick;
-  dst.midAirCatches = src.midAirCatches;
-  dst.hugsShared = src.hugsShared;
-  dst.cracksMended = src.cracksMended;
-  dst.resetsCount = src.resetsCount;
-  dst.events = src.events;
+  for (const s of w.sinks) {
+    s.d = 0;
+    s.vd = 0;
+  }
+  for (const s of w.crumbles) {
+    s.phase = 0;
+    s.timer = 0;
+  }
+  const crow = w.crow;
+  if (level.crow && crow.mode !== 7 && crow.mode !== 0) {
+    crow.mode = 1;
+    crow.timer = 120;
+    crow.x = level.crow.perchX;
+    crow.y = level.crow.perchY;
+    crow.vx = 0;
+    crow.vy = 0;
+  }
+  w.events |= EV_RESET;
 }
 
-export function resetToCheckpoint(state: WorldState, level: LevelDef): void {
-  const cp = level.checkpoints[state.activeCheckpoint] ?? level.checkpoints[0];
-  const c0 = state.cats[0];
-  const c1 = state.cats[1];
-
-  c0.x = cp.spawn0X;
-  c0.y = cp.spawn0Y;
-  c0.vx = 0;
-  c0.vy = 0;
-  c0.grounded = false;
-  c0.inWater = false;
-  c0.onCat = false;
-  c0.carriedBy = HOLDER_NONE;
-  c0.carryingCat = HOLDER_NONE;
-  c0.actionHoldTicks = 0;
-  c0.hugging = false;
-  c0.throwCooldown = 0;
-
-  c1.x = cp.spawn1X;
-  c1.y = cp.spawn1Y;
-  c1.vx = 0;
-  c1.vy = 0;
-  c1.grounded = false;
-  c1.inWater = false;
-  c1.onCat = false;
-  c1.carriedBy = HOLDER_NONE;
-  c1.carryingCat = HOLDER_NONE;
-  c1.actionHoldTicks = 0;
-  c1.hugging = false;
-  c1.throwCooldown = 0;
-
-  const egg = state.egg;
-  egg.x = cp.eggSpawnX;
-  egg.y = cp.eggSpawnY;
-  egg.vx = 0;
-  egg.vy = 0;
-  egg.state = EGG_INTACT;
-  egg.holder = HOLDER_NONE;
-  egg.lastThrower = HOLDER_NONE;
-  egg.airborneFromThrow = false;
-  egg.grounded = false;
-  egg.inWaterTicks = 0;
-  egg.shatterTimer = 0;
-  state.hugMendProgress = 0;
-  state.resetsCount++;
+function restartAll(w: WorldState, level: LevelDef): void {
+  const fresh = createWorldState(level);
+  const tick = w.tick;
+  copyWorldState(fresh, w);
+  w.tick = tick;
+  w.events = EV_RESET;
+  w.events2 = 0;
 }
 
-function getTile(level: LevelDef, tx: number, ty: number): number {
-  if (tx < 0 || tx >= level.width) return TILE_STONE;
-  if (ty < 0) return 0;
-  if (ty >= level.height) return TILE_SPIKE;
-  return level.tiles[ty * level.width + tx];
+// ============================================================================
+// Egg damage
+// ============================================================================
+
+function shatterEgg(w: WorldState): void {
+  const e = w.egg;
+  if (e.state === EGG_SHATTERED || e.state === EGG_HATCHED) return;
+  e.state = EGG_SHATTERED;
+  if (e.holder === 0 || e.holder === 1) {
+    // leave holder so the shards appear where the cat was
+  }
+  e.holder = HOLDER_NONE;
+  e.shatterTimer = SHATTER_RESPAWN_TICKS;
+  e.vx = 0;
+  e.vy = 0;
+  w.events |= EV_SHATTER;
 }
 
-function isFullSolid(t: number): boolean {
-  return (
-    t === TILE_GRASS_TOP ||
-    t === TILE_EARTH ||
-    t === TILE_STONE ||
-    t === TILE_MOSS_CUSHION
-  );
-}
-
-function isWaterTile(t: number): boolean {
-  return t === TILE_WATER_TOP || t === TILE_WATER_DEEP;
-}
-
-function overlapsBox(
-  ax: number,
-  ay: number,
-  aw: number,
-  ah: number,
-  bx: number,
-  by: number,
-  bw: number,
-  bh: number,
-): boolean {
-  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
-}
-
-function isInWind(level: LevelDef, x: number, y: number, w: number, h: number): boolean {
-  for (let i = 0; i < level.windZones.length; i++) {
-    const wz = level.windZones[i];
-    if (overlapsBox(x, y, w, h, wz.x, wz.y, wz.w, wz.h)) {
-      return true;
-    }
+/** Returns true if the egg shattered. */
+function damageEgg(w: WorldState): boolean {
+  const e = w.egg;
+  if (e.state === EGG_INTACT) {
+    e.state = EGG_CRACKED;
+    w.cracks++;
+    w.events |= EV_CRACK;
+    return false;
+  }
+  if (e.state === EGG_CRACKED) {
+    shatterEgg(w);
+    return true;
   }
   return false;
 }
 
-function checkWaterOverlap(level: LevelDef, x: number, y: number, w: number, h: number): boolean {
-  const cx = (x + (w >> 1)) >> 8; // divide by TILE_SUB (256)
-  const cy = (y + (h >> 1)) >> 8;
-  return isWaterTile(getTile(level, cx, cy));
-}
-
-function checkSpikeOverlap(level: LevelDef, x: number, y: number, w: number, h: number): boolean {
-  const x0 = (x + 2 * SUB) >> 8;
-  const x1 = (x + w - 2 * SUB) >> 8;
-  const y0 = (y + 2 * SUB) >> 8;
-  const y1 = (y + h - 1) >> 8;
-  for (let ty = y0; ty <= y1; ty++) {
-    for (let tx = x0; tx <= x1; tx++) {
-      if (getTile(level, tx, ty) === TILE_SPIKE) return true;
+function nearestFreeCat(w: WorldState, x: number, y: number): number {
+  let best = -1;
+  let bestD = 0x7fffffff;
+  for (let i = 0; i < 2; i++) {
+    const c = w.cats[i];
+    if (c.bubble) continue;
+    const d = abs(catCenterX(c) - x) + abs(catCenterY(c) - y);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
     }
   }
-  return false;
+  return best;
 }
 
-function moveHorizontal(
-  level: LevelDef,
-  gates: GateState[],
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  dx: number,
-): { x: number; hit: boolean } {
-  if (dx === 0) return { x, hit: false };
-  let nx = x + dx;
-  let hit = false;
-
-  const y0 = y >> 8;
-  const y1 = (y + h - 1) >> 8;
-
-  if (dx > 0) {
-    const rightTile = (nx + w - 1) >> 8;
-    for (let ty = y0; ty <= y1; ty++) {
-      if (isFullSolid(getTile(level, rightTile, ty))) {
-        nx = (rightTile << 8) - w;
-        hit = true;
-        break;
-      }
-    }
-  } else {
-    const leftTile = nx >> 8;
-    for (let ty = y0; ty <= y1; ty++) {
-      if (isFullSolid(getTile(level, leftTile, ty))) {
-        nx = (leftTile + 1) << 8;
-        hit = true;
-        break;
-      }
-    }
-  }
-
-  // Gate AABB collision
-  for (let i = 0; i < gates.length; i++) {
-    const g = gates[i];
-    if (overlapsBox(nx, y, w, h, g.x, g.y, g.w, g.h)) {
-      if (dx > 0) {
-        nx = g.x - w;
-      } else {
-        nx = g.x + g.w;
-      }
-      hit = true;
-    }
-  }
-
-  return { x: nx, hit };
+function bubbleEgg(w: WorldState): void {
+  const e = w.egg;
+  const target = nearestFreeCat(w, e.x, e.y);
+  if (target < 0) return;
+  e.holder = HOLDER_BUBBLE;
+  e.bubbleTo = target;
+  e.vx = 0;
+  e.vy = 0;
+  e.airborne = 0;
+  e.inWaterTicks = 0;
+  e.grounded = 0;
+  w.events |= EV_BUBBLE;
 }
 
-function moveVertical(
-  level: LevelDef,
-  gates: GateState[],
-  rafts: RaftState[],
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  dy: number,
-): { y: number; grounded: boolean; hitCeiling: boolean; landedTile: number } {
-  let ny = y + dy;
-  let grounded = false;
-  let hitCeiling = false;
-  let landedTile = 0;
+// ============================================================================
+// Cat helpers
+// ============================================================================
 
-  const x0 = x >> 8;
-  const x1 = (x + w - 1) >> 8;
-
-  if (dy >= 0) {
-    const prevBottom = y + h;
-    const bottomTile = (ny + h) >> 8;
-    for (let tx = x0; tx <= x1; tx++) {
-      const t = getTile(level, tx, bottomTile);
-      const tileTop = bottomTile << 8;
-      if (isFullSolid(t)) {
-        if (ny + h >= tileTop && prevBottom <= tileTop + 6 * SUB) {
-          ny = tileTop - h;
-          grounded = true;
-          landedTile = t;
-        }
-      } else if (t === TILE_BAMBOO_PLAT) {
-        if (prevBottom <= tileTop + 3 * SUB && ny + h >= tileTop) {
-          ny = tileTop - h;
-          grounded = true;
-          landedTile = t;
-        }
-      }
-    }
-
-    // Moving Raft top collision
-    for (let i = 0; i < rafts.length; i++) {
-      const r = rafts[i];
-      if (x + w > r.x + SUB && x < r.x + r.w - SUB) {
-        if (prevBottom <= r.y + 4 * SUB && ny + h >= r.y) {
-          ny = r.y - h;
-          grounded = true;
-          landedTile = TILE_BAMBOO_PLAT;
-        }
-      }
-    }
-
-    // Gate top collision
-    for (let i = 0; i < gates.length; i++) {
-      const g = gates[i];
-      if (overlapsBox(x, ny, w, h, g.x, g.y, g.w, g.h) && prevBottom <= g.y + 4 * SUB) {
-        ny = g.y - h;
-        grounded = true;
-        landedTile = TILE_STONE;
-      }
-    }
-  } else {
-    const topTile = ny >> 8;
-    for (let tx = x0; tx <= x1; tx++) {
-      if (isFullSolid(getTile(level, tx, topTile))) {
-        ny = (topTile + 1) << 8;
-        hitCeiling = true;
-        break;
-      }
-    }
-    for (let i = 0; i < gates.length; i++) {
-      const g = gates[i];
-      if (overlapsBox(x, ny, w, h, g.x, g.y, g.w, g.h)) {
-        ny = g.y + g.h;
-        hitCeiling = true;
-      }
-    }
+function releaseCarried(w: WorldState, c: CatState): void {
+  if (c.carrying !== HOLDER_NONE) {
+    const p = w.cats[c.carrying];
+    p.carriedBy = HOLDER_NONE;
+    p.vy = -20;
+    c.carrying = HOLDER_NONE;
   }
-
-  return { y: ny, grounded, hitCeiling, landedTile };
-}
-
-function getStandingRaftCarryDx(rafts: RaftState[], x: number, y: number, w: number, h: number): number {
-  const bottom = y + h;
-  for (let i = 0; i < rafts.length; i++) {
-    const r = rafts[i];
-    if (
-      r.vx !== 0 &&
-      x + w > r.x &&
-      x < r.x + r.w &&
-      bottom >= r.y - 2 * SUB &&
-      bottom <= r.y + 3 * SUB
-    ) {
-      return r.vx;
-    }
-  }
-  return 0;
-}
-
-function shatterEgg(state: WorldState): void {
-  if (state.egg.state !== EGG_SHATTERED && state.egg.state !== EGG_HATCHED) {
-    state.egg.state = EGG_SHATTERED;
-    state.egg.holder = HOLDER_NONE;
-    state.egg.shatterTimer = SHATTER_RESPAWN_TICKS;
-    state.egg.vx = 0;
-    state.egg.vy = 0;
-    state.events |= EVT_EGG_SHATTER;
+  if (c.carriedBy !== HOLDER_NONE) {
+    w.cats[c.carriedBy].carrying = HOLDER_NONE;
+    c.carriedBy = HOLDER_NONE;
   }
 }
 
-function crackOrShatterEgg(state: WorldState): void {
-  if (state.egg.state === EGG_INTACT) {
-    state.egg.state = EGG_CRACKED;
-    state.events |= EVT_EGG_CRACK;
-  } else if (state.egg.state === EGG_CRACKED) {
-    shatterEgg(state);
+function bubbleCat(w: WorldState, slot: number, hurtEgg: boolean): void {
+  const c = w.cats[slot];
+  if (c.bubble) return;
+  releaseCarried(w, c);
+  c.bubble = 1;
+  c.bubbleTicks = 0;
+  c.vx = 0;
+  c.vy = 0;
+  c.splat = 0;
+  c.hugging = 0;
+  c.actionHold = 0;
+  c.groundRef = 0;
+  c.grounded = 0;
+  c.onCat = 0;
+  w.bubbles++;
+  w.events |= EV_BUBBLE;
+  if (w.egg.holder === slot && hurtEgg) {
+    damageEgg(w);
   }
 }
 
-/**
- * Pure, deterministic 60Hz world step. Zero heap allocations per tick.
- */
-export function stepWorld(
-  state: WorldState,
-  level: LevelDef,
-  p0Buttons: number,
-  p1Buttons: number,
-): void {
-  state.events = EVT_NONE;
-  state.tick++;
+function placeEggOnCat(w: WorldState, c: CatState): void {
+  w.egg.x = c.x + ((CAT_W - EGG_W) >> 1);
+  w.egg.y = c.y - EGG_H + 3 * SUB;
+}
 
-  if (state.completed) {
-    state.cats[0].anim = ANIM_VICTORY;
-    state.cats[1].anim = ANIM_VICTORY;
-    state.cats[0].animTick++;
-    state.cats[1].animTick++;
-    state.egg.wobbleTick++;
-    return;
-  }
+function catCanHold(c: CatState): boolean {
+  return c.carrying === HOLDER_NONE && c.bubble === 0;
+}
 
-  // Handle Shattered Egg respawn countdown
-  if (state.egg.state === EGG_SHATTERED) {
-    state.egg.shatterTimer--;
-    if (state.egg.shatterTimer <= 0) {
-      resetToCheckpoint(state, level);
+// ============================================================================
+// Signals & props
+// ============================================================================
+
+function weightOnRef(w: WorldState, ref: number): number {
+  let weight = 0;
+  for (let i = 0; i < 2; i++) {
+    const c = w.cats[i];
+    if (c.bubble || c.carriedBy !== HOLDER_NONE) continue;
+    if (c.groundRef === ref) {
+      weight += 1;
+      if (w.egg.holder === i) weight += 1;
+      if (c.carrying !== HOLDER_NONE) weight += 1;
+      // partner standing on my head adds weight
+      const o = w.cats[1 - i];
+      if (o.onCat && !o.bubble) weight += 1;
     }
-    return;
   }
+  if (w.egg.holder === HOLDER_NONE && w.egg.groundRef === ref) weight += 1;
+  return weight;
+}
 
-  const inputs0 = p0Buttons;
-  const inputs1 = p1Buttons;
-
-  // =========================================================================
-  // 1. EVALUATE PRESSURE PLATES, GATES & FERRY RAFTS
-  // =========================================================================
-  for (let i = 0; i < state.rafts.length; i++) {
-    state.rafts[i].powered = false;
-  }
-  for (let i = 0; i < state.gates.length; i++) {
-    state.gates[i].active = state.gates[i].latched;
-  }
+function updateSignals(w: WorldState, level: LevelDef): void {
+  w.signals.set(w.latched);
+  const e = w.egg;
 
   for (let i = 0; i < level.plates.length; i++) {
     const p = level.plates[i];
     let weight = 0;
-
     for (let c = 0; c < 2; c++) {
-      const cat = state.cats[c];
-      if (
-        cat.carriedBy === HOLDER_NONE &&
-        cat.x + CAT_W > p.x &&
-        cat.x < p.x + p.w &&
-        cat.y + CAT_H >= p.y - 4 * SUB &&
-        cat.y + CAT_H <= p.y + 4 * SUB
-      ) {
+      const cat = w.cats[c];
+      if (cat.bubble || cat.carriedBy !== HOLDER_NONE) continue;
+      const bottom = cat.y + CAT_H;
+      if (cat.x + CAT_W > p.x && cat.x < p.x + p.w && bottom >= p.y - 3 * SUB && bottom <= p.y + 3 * SUB) {
         weight += 1;
-        if (state.egg.holder === c) weight += 1;
-        if (cat.carryingCat !== HOLDER_NONE) weight += 1;
+        if (e.holder === c) weight += 1;
+        if (cat.carrying !== HOLDER_NONE) weight += 1;
+        const o = w.cats[1 - c];
+        if (o.onCat && !o.bubble) weight += 1;
       }
     }
-
-    if (
-      state.egg.holder === HOLDER_NONE &&
-      state.egg.x + EGG_W > p.x &&
-      state.egg.x < p.x + p.w &&
-      state.egg.y + EGG_H >= p.y - 4 * SUB &&
-      state.egg.y + EGG_H <= p.y + 4 * SUB
-    ) {
-      weight += 1;
+    if (e.holder === HOLDER_NONE && e.state !== EGG_SHATTERED) {
+      const bottom = e.y + EGG_H;
+      if (e.x + EGG_W > p.x && e.x < p.x + p.w && bottom >= p.y - 3 * SUB && bottom <= p.y + 3 * SUB) {
+        weight += 1;
+      }
     }
-
-    const pressed = weight >= p.requiredWeight ? 1 : 0;
-    if (pressed && state.platePressed[i] === 0) {
-      state.events |= EVT_SWITCH_OPEN;
-    }
-    state.platePressed[i] = pressed;
-
+    const pressed = weight >= p.weight ? 1 : 0;
+    if (pressed && !w.plates[i]) w.events |= EV_PLATE_ON;
+    w.plates[i] = pressed;
     if (pressed) {
-      if (p.latchesGateId >= 0) {
-        state.gates[p.latchesGateId].latched = true;
-        state.gates[p.latchesGateId].active = true;
-      }
-      if (p.drivesGateId >= 0) {
-        state.gates[p.drivesGateId].active = true;
-      }
-      if (p.drivesRaftId >= 0) {
-        state.rafts[p.drivesRaftId].powered = true;
-      }
+      w.signals[p.ch] = 1;
+      if (p.latch) w.latched[p.ch] = 1;
     }
   }
 
-  // Step Gates smoothly
-  for (let i = 0; i < state.gates.length; i++) {
-    const g = state.gates[i];
-    const targetY = g.active ? g.yOpen : g.yClosed;
-    const speed = 16; // 1 px/tick
-    if (g.y < targetY) {
-      g.y = g.y + speed > targetY ? targetY : g.y + speed;
-    } else if (g.y > targetY) {
-      g.y = g.y - speed < targetY ? targetY : g.y - speed;
-    }
-  }
-
-  // Step Ferry Rafts smoothly
-  for (let i = 0; i < state.rafts.length; i++) {
-    const r = state.rafts[i];
-    const prevX = r.x;
-    const targetX = r.powered ? r.xEnd : r.xStart;
-    const raftSpeed = 16; // 1.0 px/tick
-    if (r.x < targetX) {
-      r.x = r.x + raftSpeed > targetX ? targetX : r.x + raftSpeed;
-    } else if (r.x > targetX) {
-      r.x = r.x - raftSpeed < targetX ? targetX : r.x - raftSpeed;
-    }
-    r.vx = r.x - prevX;
-  }
-
-  // =========================================================================
-  // 2. STEP BOTH SYMMETRIC CATS
-  // =========================================================================
-  for (let c = 0; c < 2; c++) {
-    const cat = state.cats[c];
-    const other = state.cats[1 - c];
-    const btns = c === 0 ? inputs0 : inputs1;
-    const justJump = (btns & BTN_JUMP) !== 0 && (cat.prevButtons & BTN_JUMP) === 0;
-    const justAction = (btns & BTN_ACTION) !== 0 && (cat.prevButtons & BTN_ACTION) === 0;
-    const holdingAction = (btns & BTN_ACTION) !== 0;
-
-    if (cat.throwCooldown > 0) cat.throwCooldown--;
-
-    // If currently carried overhead by partner:
-    if (cat.carriedBy !== HOLDER_NONE) {
-      const carrier = state.cats[cat.carriedBy];
-      cat.x = carrier.x;
-      cat.y = carrier.y - CAT_H + 2 * SUB;
-      cat.vx = carrier.vx;
-      cat.vy = carrier.vy;
-      cat.grounded = false;
-      cat.onCat = false;
-      cat.hugging = false;
-      if ((btns & BTN_LEFT) !== 0) cat.facing = -1;
-      if ((btns & BTN_RIGHT) !== 0) cat.facing = 1;
-
-      //Carried cat can hop off voluntarily with Jump!
-      if (justJump) {
-        carrier.carryingCat = HOLDER_NONE;
-        carrier.actionHoldTicks = 0;
-        cat.carriedBy = HOLDER_NONE;
-        cat.vy = JUMP_VEL;
-        cat.y -= 3 * SUB;
-        state.events |= c === 0 ? EVT_CAT0_JUMP : EVT_CAT1_JUMP;
-      } else {
-        cat.prevButtons = btns;
-        cat.anim = ANIM_IDLE;
-        cat.animTick++;
-        continue;
-      }
-    }
-
-    // Water detection
-    const wasInWater = cat.inWater;
-    cat.inWater = checkWaterOverlap(level, cat.x, cat.y, CAT_W, CAT_H);
-    if (cat.inWater && !wasInWater) {
-      state.events |= EVT_SPLASH;
-      // Cats cannot hold egg underwater — gently pops upward out of paws!
-      if (state.egg.holder === c) {
-        state.egg.holder = HOLDER_NONE;
-        state.egg.vy = -28;
-        state.egg.vx = cat.vx;
-      }
-    }
-
-    const isCarryingAnything =
-      state.egg.holder === c || cat.carryingCat !== HOLDER_NONE;
-
-    // Grab / Aim / Throw Logic
-    if (!isCarryingAnything) {
-      cat.actionHoldTicks = 0;
-      if (justAction && !cat.inWater) {
-        // Priority 1: Grab or Catch Egg
-        if (state.egg.holder === HOLDER_NONE && state.egg.state !== EGG_SHATTERED) {
-          const dx = Math.abs(cat.x + (CAT_W >> 1) - (state.egg.x + (EGG_W >> 1)));
-          const dy = Math.abs(cat.y + (CAT_H >> 1) - (state.egg.y + (EGG_H >> 1)));
-          if (dx <= 20 * SUB && dy <= 20 * SUB) {
-            if (state.egg.airborneFromThrow && state.egg.lastThrower !== c) {
-              state.midAirCatches++;
-              state.events |= EVT_MIDAIR_CATCH;
-            } else {
-              state.events |= EVT_GRAB;
-            }
-            state.egg.holder = c;
-            state.egg.airborneFromThrow = false;
-            state.egg.inWaterTicks = 0;
-          }
-        }
-        // Priority 2: Pick up Partner overhead (Bayanihan Bros style!)
-        if (
-          state.egg.holder !== c &&
-          other.carriedBy === HOLDER_NONE &&
-          other.carryingCat === HOLDER_NONE &&
-          !cat.onCat &&
-          !other.onCat
-        ) {
-          const dx = Math.abs(cat.x - other.x);
-          const dy = Math.abs(cat.y - other.y);
-          if (dx <= 16 * SUB && dy <= 14 * SUB) {
-            cat.carryingCat = other.id;
-            other.carriedBy = c;
-            other.actionHoldTicks = 0;
-            state.events |= EVT_GRAB;
-          }
-        }
-      }
+  for (let i = 0; i < level.triggers.length; i++) {
+    const t = level.triggers[i];
+    let on = false;
+    if (t.who === 2) {
+      on = e.state !== EGG_SHATTERED && boxOverlap(e.x, e.y, EGG_W, EGG_H, t.x, t.y, t.w, t.h);
     } else {
-      // Currently holding Egg or Partner
-      if (justAction) {
-        cat.actionHoldTicks = 1;
-      } else if (holdingAction && cat.actionHoldTicks > 0) {
-        cat.actionHoldTicks++;
-      } else if (!holdingAction && cat.actionHoldTicks > 0) {
-        // Release to THROW!
-        const dirLeft = (btns & BTN_LEFT) !== 0;
-        const dirRight = (btns & BTN_RIGHT) !== 0;
-        const throwDir = dirLeft ? -1 : dirRight ? 1 : 0;
-
-        if (state.egg.holder === c) {
-          state.egg.holder = HOLDER_NONE;
-          state.egg.x = cat.x + ((CAT_W - EGG_W) >> 1);
-          state.egg.y = cat.y - EGG_H + 2 * SUB;
-          if (throwDir === 0) {
-            state.egg.vx = cat.vx >> 1;
-            state.egg.vy = THROW_EGG_UP_VY;
-          } else {
-            cat.facing = throwDir;
-            state.egg.vx = throwDir * THROW_EGG_VX + (cat.vx >> 2);
-            state.egg.vy = THROW_EGG_VY;
-          }
-          state.egg.lastThrower = c;
-          state.egg.airborneFromThrow = true;
-          state.egg.grounded = false;
-          cat.throwCooldown = 14;
-          state.events |= EVT_THROW;
-        } else if (cat.carryingCat !== HOLDER_NONE) {
-          const partner = state.cats[cat.carryingCat];
-          cat.carryingCat = HOLDER_NONE;
-          partner.carriedBy = HOLDER_NONE;
-          partner.x = cat.x;
-          partner.y = cat.y - CAT_H;
-          if (throwDir === 0) {
-            partner.vx = cat.vx >> 1;
-            partner.vy = THROW_CAT_UP_VY;
-          } else {
-            cat.facing = throwDir;
-            partner.vx = throwDir * THROW_CAT_VX + (cat.vx >> 2);
-            partner.vy = THROW_CAT_VY;
-          }
-          cat.throwCooldown = 14;
-          state.events |= EVT_THROW;
-        }
-        cat.actionHoldTicks = 0;
-      }
-    }
-
-    // Horizontal Movement
-    const moveDir =
-      ((btns & BTN_RIGHT) !== 0 ? 1 : 0) - ((btns & BTN_LEFT) !== 0 ? 1 : 0);
-    if (moveDir !== 0) {
-      cat.facing = moveDir as 1 | -1;
-    }
-
-    const carryingNow = state.egg.holder === c || cat.carryingCat !== HOLDER_NONE;
-    const maxSpd = cat.inWater
-      ? CAT_SWIM_SPEED
-      : carryingNow
-        ? CAT_CARRY_SPEED
-        : CAT_MAX_SPEED;
-    const accel = cat.grounded ? CAT_ACCEL_GROUND : CAT_ACCEL_AIR;
-    const decel = cat.grounded ? CAT_DECEL_GROUND : CAT_DECEL_AIR;
-
-    if (moveDir !== 0) {
-      const targetVx = moveDir * maxSpd;
-      if (cat.vx < targetVx) {
-        cat.vx = cat.vx + accel > targetVx ? targetVx : cat.vx + accel;
-      } else if (cat.vx > targetVx) {
-        cat.vx = cat.vx - accel < targetVx ? targetVx : cat.vx - accel;
-      }
-    } else {
-      if (cat.vx > 0) {
-        cat.vx = cat.vx - decel < 0 ? 0 : cat.vx - decel;
-      } else if (cat.vx < 0) {
-        cat.vx = cat.vx + decel > 0 ? 0 : cat.vx + decel;
-      }
-    }
-
-    // Coyote & Jump Buffer Timers
-    if (cat.grounded) {
-      cat.coyoteTimer = COYOTE_FRAMES;
-    } else if (cat.coyoteTimer > 0) {
-      cat.coyoteTimer--;
-    }
-
-    if (justJump) {
-      cat.jumpBufferTimer = JUMP_BUFFER_FRAMES;
-    } else if (cat.jumpBufferTimer > 0) {
-      cat.jumpBufferTimer--;
-    }
-
-    // Execute Jump or Swim Stroke
-    if (cat.inWater) {
-      if (justJump) {
-        cat.vy = JUMP_VEL_SWIM;
-        cat.jumpBufferTimer = 0;
-        state.events |= c === 0 ? EVT_CAT0_JUMP : EVT_CAT1_JUMP;
-      }
-    } else if (cat.jumpBufferTimer > 0 && cat.coyoteTimer > 0) {
-      cat.vy = carryingNow ? JUMP_VEL_CARRY : JUMP_VEL;
-      cat.grounded = false;
-      cat.onCat = false;
-      cat.coyoteTimer = 0;
-      cat.jumpBufferTimer = 0;
-      state.events |= c === 0 ? EVT_CAT0_JUMP : EVT_CAT1_JUMP;
-    }
-
-    // Variable Jump Height on early button release
-    if ((btns & BTN_JUMP) === 0 && cat.vy < -24 && !cat.inWater) {
-      cat.vy = cat.vy >> 1;
-    }
-
-    // Gravity & Wind Updrafts
-    if (isInWind(level, cat.x, cat.y, CAT_W, CAT_H)) {
-      cat.vy += WIND_ACCEL_Y;
-      if (cat.vy < WIND_MAX_RISE_CAT) cat.vy = WIND_MAX_RISE_CAT;
-    } else if (cat.inWater) {
-      cat.vy += GRAVITY_WATER;
-      if (cat.vy > MAX_WATER_SINK) cat.vy = MAX_WATER_SINK;
-    } else {
-      cat.vy += GRAVITY;
-      if (cat.vy > MAX_FALL_SPEED) cat.vy = MAX_FALL_SPEED;
-    }
-
-    // Inherit moving raft velocity or bottom-cat stack velocity!
-    let rideDx = getStandingRaftCarryDx(state.rafts, cat.x, cat.y, CAT_W, CAT_H);
-    if (cat.onCat && other.carriedBy === HOLDER_NONE) {
-      rideDx += other.vx;
-    }
-
-    const hRes = moveHorizontal(
-      level,
-      state.gates,
-      cat.x,
-      cat.y,
-      CAT_W,
-      CAT_H,
-      cat.vx + rideDx,
-    );
-    cat.x = hRes.x;
-    if (hRes.hit) cat.vx = 0;
-
-    const prevY = cat.y;
-    const vRes = moveVertical(
-      level,
-      state.gates,
-      state.rafts,
-      cat.x,
-      cat.y,
-      CAT_W,
-      CAT_H,
-      cat.vy,
-    );
-    cat.y = vRes.y;
-    cat.grounded = vRes.grounded;
-    cat.onCat = false;
-    if (vRes.grounded || vRes.hitCeiling) {
-      cat.vy = 0;
-    }
-
-    // Cat-on-Cat Stacking Check (stand atop your partner's head!)
-    if (
-      !cat.grounded &&
-      cat.vy >= 0 &&
-      other.carriedBy === HOLDER_NONE &&
-      cat.carryingCat === HOLDER_NONE &&
-      !other.onCat
-    ) {
-      const horizOverlap =
-        cat.x + CAT_W > other.x + 3 * SUB && cat.x < other.x + CAT_W - 3 * SUB;
-      const prevBottom = prevY + CAT_H;
-      const newBottom = cat.y + CAT_H;
-      if (horizOverlap && prevBottom <= other.y + 5 * SUB && newBottom >= other.y) {
-        cat.y = other.y - CAT_H;
-        cat.vy = 0;
-        cat.grounded = true;
-        cat.onCat = true;
-      }
-    }
-
-    // Bramble Spike Hazard Check on Cat
-    if (checkSpikeOverlap(level, cat.x, cat.y, CAT_W, CAT_H)) {
-      if (state.egg.holder === c) {
-        shatterEgg(state);
-        return;
-      } else {
-        // Forgiving partner respawn: pop back to checkpoint spawn safely!
-        const cp = level.checkpoints[state.activeCheckpoint];
-        cat.x = c === 0 ? cp.spawn0X : cp.spawn1X;
-        cat.y = c === 0 ? cp.spawn0Y : cp.spawn1Y;
-        cat.vx = 0;
-        cat.vy = 0;
-        state.events |= EVT_SPLASH;
-      }
-    }
-
-    // Animation Selection
-    cat.animTick++;
-    if (cat.inWater) {
-      cat.anim = ANIM_SWIM;
-    } else if (!cat.grounded) {
-      cat.anim = cat.vy < 0 ? ANIM_JUMP : ANIM_FALL;
-    } else if (cat.vx !== 0) {
-      cat.anim = ANIM_RUN;
-    } else {
-      cat.anim = ANIM_IDLE;
-    }
-
-    cat.prevButtons = btns;
-  }
-
-  // =========================================================================
-  // 3. STEP THE FRAGILE STARLIGHT EGG
-  // =========================================================================
-  const egg = state.egg;
-  egg.wobbleTick++;
-
-  if (egg.holder === HOLDER_CAT0 || egg.holder === HOLDER_CAT1) {
-    const carrier = state.cats[egg.holder];
-    egg.x = carrier.x + ((CAT_W - EGG_W) >> 1);
-    egg.y = carrier.y - EGG_H;
-    egg.vx = carrier.vx;
-    egg.vy = carrier.vy;
-    egg.grounded = false;
-    egg.inWaterTicks = 0;
-  } else {
-    // Passive Mid-Air Catch Assist for smooth mobile co-op!
-    if (egg.airborneFromThrow) {
+      let count = 0;
       for (let c = 0; c < 2; c++) {
-        const cat = state.cats[c];
-        if (
-          cat.carriedBy === HOLDER_NONE &&
-          cat.carryingCat === HOLDER_NONE &&
-          !cat.inWater &&
-          cat.throwCooldown === 0 &&
-          (egg.lastThrower !== c || egg.vy > 8)
-        ) {
-          const dx = Math.abs(cat.x + (CAT_W >> 1) - (egg.x + (EGG_W >> 1)));
-          const dy = Math.abs(cat.y + (CAT_H >> 1) - (egg.y + (EGG_H >> 1)));
-          if (dx <= 14 * SUB && dy <= 15 * SUB) {
-            egg.holder = c;
-            if (egg.lastThrower !== c) {
-              state.midAirCatches++;
-              state.events |= EVT_MIDAIR_CATCH;
-            } else {
-              state.events |= EVT_GRAB;
-            }
-            egg.airborneFromThrow = false;
-            egg.inWaterTicks = 0;
-            break;
+        const cat = w.cats[c];
+        if (!cat.bubble && boxOverlap(cat.x, cat.y, CAT_W, CAT_H, t.x, t.y, t.w, t.h)) count++;
+      }
+      on = t.who === 0 ? count > 0 : count === 2;
+    }
+    if (on) {
+      if (t.latch && !w.latched[t.ch]) {
+        w.latched[t.ch] = 1;
+      }
+      w.signals[t.ch] = 1;
+    }
+  }
+}
+
+function doorWouldCrush(w: WorldState, x: number, y: number, dw: number, dh: number): boolean {
+  for (let i = 0; i < 2; i++) {
+    const c = w.cats[i];
+    if (c.bubble || c.carriedBy !== HOLDER_NONE) continue;
+    if (boxOverlap(c.x, c.y, CAT_W, CAT_H, x, y, dw, dh)) return true;
+  }
+  const e = w.egg;
+  if (e.holder === HOLDER_NONE && boxOverlap(e.x, e.y, EGG_W, EGG_H, x, y, dw, dh)) return true;
+  return false;
+}
+
+function updateProps(w: WorldState, level: LevelDef, rt: Runtime): void {
+  // Doors
+  for (let i = 0; i < level.doors.length; i++) {
+    const d = level.doors[i];
+    const s = w.doors[i];
+    const open = needMet(w, d.need) ? 1 : 0;
+    if (open && !s.open) w.events |= EV_DOOR;
+    s.open = open;
+    const tx = open ? d.dx : 0;
+    const ty = open ? d.dy : 0;
+    let nx = approach(s.ox, tx, d.speed);
+    let ny = approach(s.oy, ty, d.speed);
+    if (!open && (nx !== s.ox || ny !== s.oy) && doorWouldCrush(w, d.x + nx, d.y + ny, d.w, d.h)) {
+      // never close onto a cat or the egg: wait until they move away
+      nx = s.ox;
+      ny = s.oy;
+    }
+    s.vx = nx - s.ox;
+    s.vy = ny - s.oy;
+    s.ox = nx;
+    s.oy = ny;
+  }
+  // Bridges / ladders
+  for (let i = 0; i < level.bridges.length; i++) {
+    const b = level.bridges[i];
+    const s = w.bridges[i];
+    const on = needMet(w, b.need);
+    if (on && s.ext === 0) w.events2 |= EV2_LADDER;
+    s.ext = approach(s.ext, on ? b.rows * 16 : 0, on ? 2 : 4);
+  }
+  // Movers
+  for (let i = 0; i < level.movers.length; i++) {
+    const m = level.movers[i];
+    const s = w.movers[i];
+    const px = s.x;
+    const py = s.y;
+    const powered = needMet(w, m.need);
+    if (m.mode === 1) {
+      if (powered) {
+        if (s.pause > 0) {
+          s.pause--;
+        } else {
+          const tx = s.dir > 0 ? m.x2 : m.x;
+          const ty = s.dir > 0 ? m.y2 : m.y;
+          s.x = approach(s.x, tx, m.speed);
+          s.y = approach(s.y, ty, m.speed);
+          if (s.x === tx && s.y === ty) {
+            s.dir = -s.dir;
+            s.pause = m.pause;
           }
+        }
+      }
+    } else {
+      const tx = powered ? m.x2 : m.x;
+      const ty = powered ? m.y2 : m.y;
+      s.x = approach(s.x, tx, m.speed);
+      s.y = approach(s.y, ty, m.speed);
+    }
+    s.vx = s.x - px;
+    s.vy = s.y - py;
+  }
+  // Seesaw riders deltas reset
+  for (const s of w.seesaws) {
+    s.vyL = 0;
+    s.vyR = 0;
+    if (s.cool > 0) s.cool--;
+  }
+  // Weights for pulleys / sinks / crumbles use last tick's groundRefs
+  refreshPlatforms(level, w, rt);
+  for (let i = 0; i < level.pulleys.length; i++) {
+    const p = level.pulleys[i];
+    const s = w.pulleys[i];
+    const kl = rt.pulleyBase + i * 2;
+    const wl = weightOnRef(w, kl + 1);
+    const wr = weightOnRef(w, kl + 2);
+    const target = wl > wr ? p.range : wr > wl ? -p.range : s.t;
+    const nt = approach(s.t, target, p.speed);
+    const vt = nt - s.t;
+    if (vt !== 0 && s.vt === 0) w.events2 |= EV2_PULLEY;
+    s.vt = vt;
+    s.t = nt;
+  }
+  for (let i = 0; i < level.sinks.length; i++) {
+    const p = level.sinks[i];
+    const s = w.sinks[i];
+    const weight = weightOnRef(w, rt.sinkBase + i + 1);
+    const nd = weight >= 2 ? approach(s.d, p.depth, 4) : approach(s.d, 0, 6);
+    if (nd > s.d && s.vd <= 0) w.events2 |= EV2_SINK;
+    s.vd = nd - s.d;
+    s.d = nd;
+  }
+  for (let i = 0; i < level.crumbles.length; i++) {
+    const p = level.crumbles[i];
+    const s = w.crumbles[i];
+    const weight = weightOnRef(w, rt.crumbleBase + i + 1);
+    if (s.phase === 0) {
+      if (weight > 0) {
+        s.phase = 1;
+        s.timer = weight >= 2 ? 30 : 48;
+        w.events |= EV_CRUMBLE;
+      }
+    } else if (s.phase === 1) {
+      if (weight >= 2 && s.timer > 30) s.timer = 30;
+      s.timer--;
+      if (s.timer <= 0) {
+        s.phase = 2;
+        s.timer = 200;
+      }
+    } else {
+      s.timer--;
+      if (s.timer <= 0) {
+        let blocked = false;
+        for (let c = 0; c < 2; c++) {
+          const cat = w.cats[c];
+          if (boxOverlap(cat.x, cat.y, CAT_W, CAT_H, p.x, p.y - 2 * SUB, p.w, 8 * SUB)) blocked = true;
+        }
+        if (!blocked) {
+          s.phase = 0;
+          s.timer = 0;
+        } else {
+          s.timer = 10;
         }
       }
     }
+  }
+  for (const s of w.totems) if (s.cool > 0) s.cool--;
+  for (const s of w.bells) if (s.ring > 0) s.ring--;
+  refreshPlatforms(level, w, rt);
+}
 
-    if (egg.holder === HOLDER_NONE) {
-      const eggInWater = checkWaterOverlap(level, egg.x, egg.y, EGG_W, EGG_H);
-      if (eggInWater) {
-        if (egg.inWaterTicks === 0) state.events |= EVT_SPLASH;
-        egg.inWaterTicks++;
-        // Bob gently on water surface briefly before cracking/sinking!
-        egg.vx = (egg.vx * 7) >> 3;
-        egg.vy = egg.vy > 6 ? 6 : egg.vy - 1;
-        if (egg.inWaterTicks >= EGG_WATER_FLOAT_LIMIT) {
-          shatterEgg(state);
-          return;
-        }
+function applyRide(level: LevelDef, rt: Runtime, w: WorldState): void {
+  for (let i = 0; i < 2; i++) {
+    const c = w.cats[i];
+    if (c.groundRef === 0 || c.bubble || c.carriedBy !== HOLDER_NONE) continue;
+    const k = c.groundRef - 1;
+    const dx = rt.pvx[k];
+    const dy = rt.pvy[k];
+    if (dx !== 0) c.x = moveH(level, rt, c.x, c.y, CAT_W, CAT_H, dx, i as 0 | 1);
+    if (dy !== 0) c.y += dy;
+  }
+  const e = w.egg;
+  if (e.holder === HOLDER_NONE && e.groundRef !== 0) {
+    const k = e.groundRef - 1;
+    if (rt.pvx[k] !== 0) e.x = moveH(level, rt, e.x, e.y, EGG_W, EGG_H, rt.pvx[k], 2);
+    e.y += rt.pvy[k];
+  }
+}
+
+// ============================================================================
+// Throwing
+// ============================================================================
+
+function throwHeld(w: WorldState, level: LevelDef, rt: Runtime, slot: number, angle: number, planted: boolean, gentle: boolean): void {
+  const c = w.cats[slot];
+  const e = w.egg;
+  const dir = c.facing;
+  if (e.holder === slot) {
+    e.holder = HOLDER_NONE;
+    if (gentle) {
+      // set it down softly in front of the cat
+      posScratch.x = c.x + ((CAT_W - EGG_W) >> 1) + dir * 8 * SUB;
+      posScratch.y = c.y + CAT_H - EGG_H;
+      if (overlapsSolid(level, rt, posScratch.x, posScratch.y, EGG_W, EGG_H, 2)) {
+        posScratch.x = c.x + ((CAT_W - EGG_W) >> 1);
+      }
+      e.x = posScratch.x;
+      e.y = posScratch.y;
+      e.vx = 0;
+      e.vy = 0;
+      e.airborne = 0;
+      e.noCatch = 20;
+      e.throwChain = 0;
+      w.events2 |= EV2_DROP;
+    } else {
+      placeEggOnCat(w, c);
+      posScratch.x = e.x;
+      posScratch.y = e.y;
+      depenetrate(level, rt, posScratch, EGG_W, EGG_H, 2);
+      e.x = posScratch.x;
+      e.y = posScratch.y;
+      e.vx = dir * EGG_THROW_VX[angle] + (planted ? 0 : c.vx >> 2);
+      e.vy = EGG_THROW_VY[angle];
+      e.airborne = 1;
+      e.noCatch = THROW_NO_AUTOCATCH_TICKS;
+      e.throwChain++;
+      w.throws++;
+      w.events |= EV_THROW;
+    }
+    e.lastThrower = slot;
+    e.grounded = 0;
+    e.groundRef = 0;
+    c.throwCooldown = THROW_COOLDOWN;
+  } else if (c.carrying !== HOLDER_NONE) {
+    const p = w.cats[c.carrying];
+    c.carrying = HOLDER_NONE;
+    p.carriedBy = HOLDER_NONE;
+    p.x = c.x;
+    p.y = c.y - CAT_H + 2 * SUB;
+    posScratch.x = p.x;
+    posScratch.y = p.y;
+    depenetrate(level, rt, posScratch, CAT_W, CAT_H, p === w.cats[0] ? 0 : 1);
+    p.x = posScratch.x;
+    p.y = posScratch.y;
+    if (gentle) {
+      p.vx = dir * 10;
+      p.vy = -24;
+    } else {
+      p.vx = dir * CAT_THROW_VX[angle] + (planted ? 0 : c.vx >> 2);
+      p.vy = CAT_THROW_VY[angle];
+      w.events2 |= EV2_TOSS_CAT;
+    }
+    p.airTopY = p.y;
+    p.facing = dir;
+    p.coyote = 0;
+    c.throwCooldown = THROW_COOLDOWN;
+    w.events |= EV_THROW;
+  }
+}
+
+/** Grab / aim / throw state machine for a cat that is holding something. */
+function handleHeldAction(w: WorldState, level: LevelDef, rt: Runtime, slot: number, btns: number, prev: number): boolean {
+  const c = w.cats[slot];
+  const just = (btns & BTN_ACTION) !== 0 && (prev & BTN_ACTION) === 0;
+  const held = (btns & BTN_ACTION) !== 0;
+  if (just) {
+    c.actionHold = 1;
+    c.aimAngle = AIM_DEFAULT;
+    c.aimRepeat = 0;
+    return false;
+  }
+  if (held && c.actionHold > 0) {
+    c.actionHold++;
+    if (c.actionHold >= AIM_HOLD_THRESHOLD) {
+      // Aim mode: up/down tweak the arc, left/right flip direction
+      const up = (btns & BTN_UP) !== 0;
+      const down = (btns & BTN_DOWN) !== 0;
+      const upJust = up && (prev & BTN_UP) === 0;
+      const downJust = down && (prev & BTN_DOWN) === 0;
+      if (c.aimRepeat > 0) c.aimRepeat--;
+      if (upJust || (up && c.aimRepeat === 0)) {
+        if (c.aimAngle < AIM_ANGLES - 1) c.aimAngle++;
+        c.aimRepeat = AIM_REPEAT_TICKS;
+      } else if (downJust || (down && c.aimRepeat === 0)) {
+        if (c.aimAngle > 0) c.aimAngle--;
+        c.aimRepeat = AIM_REPEAT_TICKS;
+      }
+      if (!up && !down) c.aimRepeat = 0;
+      if ((btns & BTN_LEFT) !== 0) c.facing = -1;
+      else if ((btns & BTN_RIGHT) !== 0) c.facing = 1;
+      return true; // planted
+    }
+    return false;
+  }
+  if (!held && c.actionHold > 0) {
+    const aiming = c.actionHold >= AIM_HOLD_THRESHOLD;
+    let angle = c.aimAngle;
+    let gentle = false;
+    if (!aiming) {
+      angle = (btns & BTN_UP) !== 0 ? 4 : AIM_DEFAULT;
+      gentle = (btns & BTN_DOWN) !== 0;
+      if ((btns & BTN_LEFT) !== 0) c.facing = -1;
+      else if ((btns & BTN_RIGHT) !== 0) c.facing = 1;
+    }
+    throwHeld(w, level, rt, slot, angle, aiming, gentle);
+    c.actionHold = 0;
+    return false;
+  }
+  return false;
+}
+
+function tryGrab(w: WorldState, level: LevelDef, slot: number): void {
+  const c = w.cats[slot];
+  const o = w.cats[1 - slot];
+  const e = w.egg;
+  // 1. Egg (catch or pick up)
+  if (e.holder === HOLDER_NONE && e.state !== EGG_SHATTERED && e.state !== EGG_HATCHED) {
+    const dx = abs(catCenterX(c) - (e.x + (EGG_W >> 1)));
+    const dy = abs(catCenterY(c) - (e.y + (EGG_H >> 1)));
+    if (dx <= 20 * SUB && dy <= 22 * SUB) {
+      takeEgg(w, slot);
+      return;
+    }
+  }
+  // 2. Partner (lift overhead)
+  if (
+    e.holder !== slot &&
+    o.carriedBy === HOLDER_NONE &&
+    o.carrying === HOLDER_NONE &&
+    o.bubble === 0 &&
+    c.onCat === 0 &&
+    o.onCat === 0
+  ) {
+    const dx = abs(c.x - o.x);
+    const dy = abs(c.y - o.y);
+    if (dx <= 16 * SUB && dy <= 14 * SUB) {
+      c.carrying = o === w.cats[0] ? 0 : 1;
+      o.carriedBy = slot;
+      o.actionHold = 0;
+      o.hugging = 0;
+      o.splat = 0;
+      w.events |= EV_GRAB;
+      return;
+    }
+  }
+  // 3. Swap totem
+  for (let i = 0; i < level.totems.length; i++) {
+    const t = level.totems[i];
+    const s = w.totems[i];
+    if (s.cool > 0) continue;
+    if (abs(catCenterX(c) - t.x) <= 14 * SUB && abs(c.y + CAT_H - t.y) <= 20 * SUB) {
+      if (o.bubble || o.carriedBy !== HOLDER_NONE || o.carrying !== HOLDER_NONE) return;
+      if (c.carrying !== HOLDER_NONE) return;
+      const tx = c.x;
+      const ty = c.y;
+      c.x = o.x;
+      c.y = o.y;
+      o.x = tx;
+      o.y = ty;
+      const tvx = c.vx;
+      c.vx = o.vx;
+      o.vx = tvx;
+      c.vy = 0;
+      o.vy = 0;
+      c.airTopY = c.y;
+      o.airTopY = o.y;
+      c.groundRef = 0;
+      o.groundRef = 0;
+      s.cool = 50;
+      w.events |= EV_SWAP;
+      return;
+    }
+  }
+}
+
+function takeEgg(w: WorldState, slot: number): void {
+  const e = w.egg;
+  if (e.airborne && e.lastThrower !== HOLDER_NONE && e.lastThrower !== slot) {
+    w.catches++;
+    w.events |= EV_CATCH;
+    if (e.throwChain >= 3) {
+      e.dizzy = 150;
+      w.events2 |= EV2_EGG_DIZZY;
+    }
+  } else {
+    w.events |= EV_GRAB;
+  }
+  e.holder = slot;
+  e.airborne = 0;
+  e.inWaterTicks = 0;
+  e.aloneTicks = 0;
+  e.groundRef = 0;
+}
+
+// ============================================================================
+// Cat step
+// ============================================================================
+
+function stepCat(w: WorldState, level: LevelDef, rt: Runtime, slot: 0 | 1, input: number): void {
+  const c = w.cats[slot];
+  const o = w.cats[1 - slot];
+  const btns = input & 0xff;
+  const prev = c.prevButtons;
+  const justJump = (btns & BTN_JUMP) !== 0 && (prev & BTN_JUMP) === 0;
+  const justAction = (btns & BTN_ACTION) !== 0 && (prev & BTN_ACTION) === 0;
+  const e = w.egg;
+
+  if (c.throwCooldown > 0) c.throwCooldown--;
+  c.animTick++;
+
+  // ---------------- Bubble ----------------
+  if (c.bubble) {
+    c.bubbleTicks++;
+    c.anim = ANIM_BUBBLE;
+    if (!o.bubble) {
+      const tx = catCenterX(o) - (CAT_W >> 1);
+      const ty = o.y - 22 * SUB;
+      const dx = tx - c.x;
+      const dy = ty - c.y;
+      const adx = abs(dx);
+      const ady = abs(dy);
+      const m = adx > ady ? adx : ady;
+      if (m > BUBBLE_SPEED) {
+        c.vx = ((dx * BUBBLE_SPEED) / m) | 0;
+        c.vy = ((dy * BUBBLE_SPEED) / m) | 0;
       } else {
-        egg.inWaterTicks = 0;
-        if (isInWind(level, egg.x, egg.y, EGG_W, EGG_H)) {
-          egg.vy += WIND_ACCEL_Y;
-          if (egg.vy < WIND_MAX_RISE_EGG) egg.vy = WIND_MAX_RISE_EGG;
-          // Gentle horizontal centering drift inside wind updraft
-          egg.vx = (egg.vx * 15) >> 4;
-        } else {
-          egg.vy += EGG_GRAVITY;
-          if (egg.vy > EGG_MAX_FALL) egg.vy = EGG_MAX_FALL;
-        }
+        c.vx = dx;
+        c.vy = dy;
       }
-
-      if (egg.grounded) {
-        if (egg.vx > 0) egg.vx = egg.vx - 3 < 0 ? 0 : egg.vx - 3;
-        else if (egg.vx < 0) egg.vx = egg.vx + 3 > 0 ? 0 : egg.vx + 3;
+      c.x += c.vx;
+      c.y += c.vy;
+      if (c.bubbleTicks >= BUBBLE_MIN_TICKS && adx <= 10 * SUB && ady <= 14 * SUB) {
+        // pop next to partner
+        c.bubble = 0;
+        c.x = o.x;
+        c.y = o.y - 6 * SUB;
+        posScratch.x = c.x;
+        posScratch.y = c.y;
+        depenetrate(level, rt, posScratch, CAT_W, CAT_H, slot);
+        c.x = posScratch.x;
+        c.y = posScratch.y;
+        c.vx = 0;
+        c.vy = -26;
+        c.airTopY = c.y;
+        c.groundRef = 0;
+        w.events |= EV_POP;
       }
+    }
+    if (e.holder === slot) placeEggOnCat(w, c);
+    c.prevButtons = btns;
+    return;
+  }
 
-      const raftDx = getStandingRaftCarryDx(state.rafts, egg.x, egg.y, EGG_W, EGG_H);
-      const eh = moveHorizontal(
-        level,
-        state.gates,
-        egg.x,
-        egg.y,
-        EGG_W,
-        EGG_H,
-        egg.vx + raftDx,
-      );
-      egg.x = eh.x;
-      if (eh.hit) {
-        egg.vx = -(egg.vx >> 1);
+  // ---------------- Carried overhead ----------------
+  if (c.carriedBy !== HOLDER_NONE) {
+    const carrier = w.cats[c.carriedBy];
+    c.x = carrier.x;
+    c.y = carrier.y - CAT_H + 2 * SUB;
+    c.vx = carrier.vx;
+    c.vy = carrier.vy;
+    c.grounded = 0;
+    c.onCat = 0;
+    c.hugging = 0;
+    c.groundRef = 0;
+    c.airTopY = c.y;
+    if ((btns & BTN_LEFT) !== 0) c.facing = -1;
+    if ((btns & BTN_RIGHT) !== 0) c.facing = 1;
+    // A carried cat holding the egg can still throw it (totem-pole throws!)
+    if (e.holder === slot) handleHeldAction(w, level, rt, slot, btns, prev);
+    if (justJump) {
+      carrier.carrying = HOLDER_NONE;
+      carrier.actionHold = 0;
+      c.carriedBy = HOLDER_NONE;
+      c.vy = JUMP_VEL;
+      c.selfJump = 1;
+      c.y -= 2 * SUB;
+      w.events |= slot === 0 ? EV_JUMP0 : EV_JUMP1;
+    } else {
+      c.anim = ANIM_CARRIED;
+      if (e.holder === slot) placeEggOnCat(w, c);
+      c.prevButtons = btns;
+      return;
+    }
+  }
+
+  // ---------------- Water ----------------
+  const wasInWater = c.inWater;
+  c.inWater = inWaterAt(level, c.x, c.y, CAT_W, CAT_H) ? 1 : 0;
+  if (c.inWater && !wasInWater) {
+    w.events |= EV_SPLASH;
+    if (e.holder === slot) {
+      e.holder = HOLDER_NONE;
+      e.vy = -30;
+      e.vx = c.facing * 6;
+      e.noCatch = 16;
+      e.airborne = 0;
+    }
+    if (c.carrying !== HOLDER_NONE) releaseCarried(w, c);
+  }
+
+  // ---------------- Splat ----------------
+  const splatted = c.splat > 0;
+  if (splatted) c.splat--;
+
+  // ---------------- Grab / aim / throw ----------------
+  let planted = false;
+  const holding = e.holder === slot || c.carrying !== HOLDER_NONE;
+  if (!splatted) {
+    if (holding) {
+      planted = handleHeldAction(w, level, rt, slot, btns, prev);
+    } else {
+      c.actionHold = 0;
+      if (justAction && !c.inWater && c.throwCooldown === 0) tryGrab(w, level, slot);
+    }
+  }
+
+  // ---------------- Horizontal ----------------
+  let moveDir = ((btns & BTN_RIGHT) !== 0 ? 1 : 0) - ((btns & BTN_LEFT) !== 0 ? 1 : 0);
+  if (splatted || planted || c.hugging) moveDir = 0;
+  if (moveDir !== 0) c.facing = moveDir;
+  const carryingNow = e.holder === slot || c.carrying !== HOLDER_NONE;
+  const maxSpd = c.inWater ? CAT_SWIM_SPEED : carryingNow ? CAT_CARRY_SPEED : CAT_MAX_SPEED;
+  const accel = c.grounded ? CAT_ACCEL_GROUND : CAT_ACCEL_AIR;
+  const decel = c.grounded ? CAT_DECEL_GROUND : CAT_DECEL_AIR;
+  if (moveDir !== 0) {
+    c.vx = approach(c.vx, moveDir * maxSpd, accel);
+  } else {
+    c.vx = approach(c.vx, 0, decel);
+  }
+
+  // ---------------- Jump ----------------
+  if (c.grounded) c.coyote = COYOTE_FRAMES;
+  else if (c.coyote > 0) c.coyote--;
+  if (justJump) c.jumpBuf = JUMP_BUFFER_FRAMES;
+  else if (c.jumpBuf > 0) c.jumpBuf--;
+
+  const canJump = !splatted && !planted && !c.hugging;
+  if (c.inWater) {
+    if (justJump && canJump) {
+      c.vy = JUMP_VEL_SWIM;
+      c.jumpBuf = 0;
+      w.events |= slot === 0 ? EV_JUMP0 : EV_JUMP1;
+    }
+  } else if (canJump && c.jumpBuf > 0 && c.coyote > 0) {
+    c.vy = carryingNow ? JUMP_VEL_CARRY : JUMP_VEL;
+    c.selfJump = 1;
+    c.grounded = 0;
+    c.onCat = 0;
+    c.coyote = 0;
+    c.jumpBuf = 0;
+    c.groundRef = 0;
+    c.airTopY = c.y;
+    w.events |= slot === 0 ? EV_JUMP0 : EV_JUMP1;
+  }
+  // Variable jump height (only for our own jumps, never for tosses/launches)
+  if (c.vy >= 0) c.selfJump = 0;
+  if (c.selfJump && (btns & BTN_JUMP) === 0 && c.vy < -24 && !c.inWater) {
+    c.vy = c.vy >> 1;
+    c.selfJump = 0;
+  }
+
+  // ---------------- Gravity / wind ----------------
+  if (inWind(level, w, c.x, c.y, CAT_W, CAT_H)) {
+    c.vy += WIND_ACCEL_Y;
+    if (c.vy < WIND_MAX_RISE_CAT) c.vy = WIND_MAX_RISE_CAT;
+    c.airTopY = c.y;
+  } else if (c.inWater) {
+    c.vy += GRAVITY_WATER;
+    if (c.vy > MAX_WATER_SINK) c.vy = MAX_WATER_SINK;
+    c.airTopY = c.y;
+  } else {
+    const apex = (btns & BTN_JUMP) !== 0 && c.vy > -14 && c.vy < 10;
+    c.vy += apex ? GRAVITY_APEX : GRAVITY;
+    if (c.vy > MAX_FALL_SPEED) c.vy = MAX_FALL_SPEED;
+  }
+
+  // ---------------- Move ----------------
+  let rideDx = 0;
+  if (c.onCat && o.carriedBy === HOLDER_NONE && !o.bubble) rideDx = o.vx;
+  c.x = moveH(level, rt, c.x, c.y, CAT_W, CAT_H, c.vx + rideDx, slot);
+  if (rt.hit) c.vx = 0;
+  const prevY = c.y;
+  const fallVy = c.vy;
+  c.y = moveV(level, rt, c.x, c.y, CAT_W, CAT_H, c.vy, slot);
+  const wasGrounded = c.grounded;
+  c.grounded = rt.grounded ? 1 : 0;
+  c.groundRef = rt.grounded ? rt.landRef : 0;
+  let landTile = rt.landTile;
+  if (rt.grounded || rt.ceiling) c.vy = 0;
+  c.onCat = 0;
+
+  // Stand on partner's head
+  if (
+    !c.grounded &&
+    fallVy >= 0 &&
+    o.carriedBy === HOLDER_NONE &&
+    c.carrying === HOLDER_NONE &&
+    !o.onCat &&
+    !o.bubble
+  ) {
+    const horiz = c.x + CAT_W > o.x + 3 * SUB && c.x < o.x + CAT_W - 3 * SUB;
+    const prevBottom = prevY + CAT_H;
+    if (horiz && prevBottom <= o.y + 5 * SUB && c.y + CAT_H >= o.y) {
+      c.y = o.y - CAT_H;
+      c.vy = 0;
+      c.grounded = 1;
+      c.onCat = 1;
+      c.groundRef = 0;
+      landTile = T_MOSS; // landing on a fluffy partner never splats
+    }
+  }
+
+  // Seesaw launch: landing hard on the raised end flips it
+  if (c.grounded && !wasGrounded && c.groundRef > 0) {
+    const k = c.groundRef - 1;
+    if (k >= rt.seesawBase && k < rt.seesawBase + level.seesaws.length * 2 && fallVy >= 26) {
+      const si = (k - rt.seesawBase) >> 1;
+      const left = ((k - rt.seesawBase) & 1) === 0;
+      const s = w.seesaws[si];
+      const raised = left ? s.tilt > 0 : s.tilt < 0;
+      if (raised && s.cool === 0) launchSeesaw(w, level, rt, si, left);
+    }
+  }
+
+  // Landing feedback & pancake splat
+  if (c.grounded && !wasGrounded && !c.inWater) {
+    const fallPx = (c.y - c.airTopY) / SUB;
+    if (fallPx > SPLAT_FALL_PX && landTile !== T_MOSS) {
+      c.splat = SPLAT_TICKS;
+      c.splats++;
+      c.vx = 0;
+      w.events |= slot === 0 ? EV_SPLAT0 : EV_SPLAT1;
+      if (e.holder === slot) {
+        e.holder = HOLDER_NONE;
+        e.vy = -34;
+        e.vx = c.facing * 8;
+        e.noCatch = 18;
+        e.airborne = 0;
+        placeEggOnCat(w, c);
       }
+      if (c.carrying !== HOLDER_NONE) releaseCarried(w, c);
+    } else if (fallPx > 8) {
+      w.events |= slot === 0 ? EV_LAND0 : EV_LAND1;
+    }
+  }
+  if (c.grounded) c.airTopY = c.y;
+  else if (c.y < c.airTopY) c.airTopY = c.y;
 
-      const impactVy = egg.vy;
-      const ev = moveVertical(
-        level,
-        state.gates,
-        state.rafts,
-        egg.x,
-        egg.y,
-        EGG_W,
-        EGG_H,
-        egg.vy,
-      );
-      egg.y = ev.y;
+  // Footsteps
+  if (c.grounded && c.vx !== 0 && !c.inWater) {
+    c.stepTick++;
+    if (c.stepTick >= 14) {
+      c.stepTick = 0;
+      w.events |= slot === 0 ? EV_STEP0 : EV_STEP1;
+    }
+  } else {
+    c.stepTick = 10;
+  }
 
-      if (ev.grounded) {
-        egg.airborneFromThrow = false;
-        if (!egg.grounded && impactVy >= EGG_CRACK_IMPACT_VY) {
-          // Landing on soft Moss Cushion protects the egg completely!
-          if (ev.landedTile !== TILE_MOSS_CUSHION) {
-            crackOrShatterEgg(state);
-            if (state.egg.state === EGG_SHATTERED) return;
-          }
-          // Small cute bounce
-          egg.vy = -18;
-          egg.grounded = false;
-        } else {
-          egg.vy = 0;
-          egg.grounded = true;
-        }
+  // Hazards
+  const fellOut = c.y > (level.height << TILE_SHIFT) + 24 * SUB;
+  if (fellOut || touchesThorns(level, c.x, c.y, CAT_W, CAT_H)) {
+    bubbleCat(w, slot, true);
+    if (fellOut && !c.bubble) {
+      // nothing
+    }
+    if (o.bubble && c.bubble) {
+      // both bubbled: soft reset to the lantern (egg is kept as-is)
+      const eggState = e.state === EGG_SHATTERED ? EGG_INTACT : e.state;
+      resetToCheckpoint(w, level);
+      e.state = eggState;
+      w.resets++;
+    }
+    c.prevButtons = btns;
+    return;
+  }
+
+  // Bell strikes
+  for (let i = 0; i < level.bells.length; i++) {
+    const b = level.bells[i];
+    const bs = w.bells[i];
+    if (bs.ring > 0 || c.grounded) continue;
+    if (boxOverlap(c.x, c.y, CAT_W, CAT_H, b.x - 7 * SUB, b.y - 8 * SUB, 14 * SUB, 16 * SUB)) {
+      ringBell(w, level, i);
+    }
+  }
+
+  // Animation
+  if (c.hugging) {
+    c.anim = ANIM_HUG;
+  } else if (splatted) {
+    c.anim = ANIM_SPLAT;
+  } else if (planted) {
+    c.anim = ANIM_AIM;
+  } else if (c.inWater) {
+    c.anim = ANIM_SWIM;
+  } else if (!c.grounded) {
+    c.anim = c.vy < 0 ? ANIM_JUMP : ANIM_FALL;
+  } else if (c.vx !== 0) {
+    c.anim = ANIM_RUN;
+  } else if (c.anim === ANIM_BOOP && c.animTick < 14) {
+    // keep boop pose
+  } else {
+    c.anim = c.idleTicks > 480 ? ANIM_SLEEP : ANIM_IDLE;
+  }
+  if (btns === 0 && c.grounded && c.vx === 0) c.idleTicks++;
+  else c.idleTicks = 0;
+
+  c.prevButtons = btns;
+}
+
+function launchSeesaw(w: WorldState, level: LevelDef, rt: Runtime, si: number, landedLeft: boolean): void {
+  const s = w.seesaws[si];
+  const otherRef = rt.seesawBase + si * 2 + (landedLeft ? 1 : 0) + 1;
+  const lift = 14 * SUB;
+  s.tilt = landedLeft ? -1 : 1;
+  s.cool = 20;
+  if (landedLeft) {
+    s.vyL = lift;
+    s.vyR = -lift;
+  } else {
+    s.vyL = -lift;
+    s.vyR = lift;
+  }
+  const p = level.seesaws[si];
+  const dirOut = landedLeft ? 1 : -1;
+  for (let i = 0; i < 2; i++) {
+    const c = w.cats[i];
+    if (c.groundRef === otherRef && !c.bubble && c.carriedBy === HOLDER_NONE) {
+      c.vy = c.carrying !== HOLDER_NONE || w.egg.holder === i ? -88 : -98;
+      c.vx = dirOut * 6;
+      c.grounded = 0;
+      c.groundRef = 0;
+      c.coyote = 0;
+      c.y -= 2 * SUB;
+      c.airTopY = c.y;
+      c.splat = 0;
+    }
+  }
+  const e = w.egg;
+  if (e.holder === HOLDER_NONE && e.groundRef === otherRef) {
+    e.vy = -82;
+    e.vx = dirOut * 4;
+    e.grounded = 0;
+    e.groundRef = 0;
+    e.airborne = 1;
+    e.lastThrower = HOLDER_NONE;
+    e.noCatch = 0;
+    e.y -= 2 * SUB;
+  }
+  void p;
+  w.events |= EV_SEESAW;
+}
+
+function ringBell(w: WorldState, level: LevelDef, i: number): void {
+  const b = level.bells[i];
+  const bs = w.bells[i];
+  bs.ring = 50;
+  w.events |= EV_BELL;
+  w.evBell = i;
+  const crowBell = level.crow !== null && level.crow.bells.indexOf(i) >= 0;
+  if (crowBell) {
+    const crow = w.crow;
+    if (bs.rung === 0 && crow.mode !== 0 && crow.mode !== 7 && crow.mode !== 5) {
+      bs.rung = 1;
+      crow.hp--;
+      if (crow.mode === 6) dropEggFromCrow(w);
+      crow.mode = 5;
+      crow.timer = 150;
+      crow.vx = 0;
+      crow.vy = 0;
+      w.events2 |= EV2_CROW_STUN;
+    }
+  } else {
+    bs.rung = 1;
+    if (b.ch >= 0) w.latched[b.ch] = 1;
+  }
+}
+
+// ============================================================================
+// Egg step
+// ============================================================================
+
+function stepEgg(w: WorldState, level: LevelDef, rt: Runtime): void {
+  const e = w.egg;
+  e.wobble++;
+  if (e.dizzy > 0) e.dizzy--;
+  if (e.noCatch > 0) e.noCatch--;
+
+  if (e.holder === 0 || e.holder === 1) {
+    const carrier = w.cats[e.holder];
+    placeEggOnCat(w, carrier);
+    e.vx = carrier.vx;
+    e.vy = carrier.vy;
+    e.grounded = 0;
+    e.groundRef = 0;
+    e.inWaterTicks = 0;
+    e.aloneTicks = 0;
+    if (carrier.actionHold === 0 && e.throwChain > 0 && carrier.grounded) e.throwChain = 0;
+    e.topY = e.y;
+    return;
+  }
+  if (e.holder === HOLDER_CROW) {
+    const crow = w.crow;
+    e.x = crow.x - (EGG_W >> 1);
+    e.y = crow.y + 6 * SUB;
+    e.vx = crow.vx;
+    e.vy = crow.vy;
+    e.topY = e.y;
+    return;
+  }
+  if (e.holder === HOLDER_BUBBLE) {
+    e.topY = e.y;
+    const t = w.cats[e.bubbleTo];
+    if (t.bubble) {
+      const alt = nearestFreeCat(w, e.x, e.y);
+      if (alt >= 0) e.bubbleTo = alt;
+    }
+    const target = w.cats[e.bubbleTo];
+    const tx = target.x + ((CAT_W - EGG_W) >> 1);
+    const ty = target.y - EGG_H - 10 * SUB;
+    const dx = tx - e.x;
+    const dy = ty - e.y;
+    const adx = abs(dx);
+    const ady = abs(dy);
+    const m = adx > ady ? adx : ady;
+    if (m > BUBBLE_SPEED) {
+      e.x += ((dx * BUBBLE_SPEED) / m) | 0;
+      e.y += ((dy * BUBBLE_SPEED) / m) | 0;
+    } else {
+      e.x = tx;
+      e.y = ty;
+    }
+    if (adx <= 8 * SUB && ady <= 8 * SUB && !target.bubble) {
+      w.events |= EV_POP;
+      if (catCanHold(target) && target.carriedBy === HOLDER_NONE) {
+        e.holder = e.bubbleTo;
+        e.airborne = 0;
       } else {
-        egg.grounded = false;
-        if (ev.hitCeiling) egg.vy = 0;
+        e.holder = HOLDER_NONE;
+        e.vx = 0;
+        e.vy = 0;
+        e.noCatch = 10;
       }
+    }
+    return;
+  }
 
-      if (checkSpikeOverlap(level, egg.x, egg.y, EGG_W, EGG_H)) {
-        shatterEgg(state);
+  // ----- Free egg -----
+  // Passive catch assist (manual grab always works; this helps phones)
+  if (e.airborne && e.noCatch === 0) {
+    for (let i = 0; i < 2; i++) {
+      const c = w.cats[i];
+      if (c.carriedBy !== HOLDER_NONE && w.egg.holder !== HOLDER_NONE) continue;
+      if (c.carrying !== HOLDER_NONE || c.inWater || c.bubble || c.splat) continue;
+      if (c.throwCooldown > 0) continue;
+      if (e.lastThrower === i && e.vy <= 8) continue;
+      const dx = abs(catCenterX(c) - (e.x + (EGG_W >> 1)));
+      const dy = abs(catCenterY(c) - (e.y + (EGG_H >> 1)));
+      if (dx <= 15 * SUB && dy <= 16 * SUB) {
+        takeEgg(w, i);
+        placeEggOnCat(w, c);
         return;
       }
     }
   }
 
-  // =========================================================================
-  // 4. COUPLE HUG & PURR MEND MECHANIC
-  // =========================================================================
-  const c0 = state.cats[0];
-  const c1 = state.cats[1];
-  const hugRequested = (inputs0 & BTN_HUG) !== 0 || (inputs1 & BTN_HUG) !== 0;
-  const catsDistX = Math.abs(c0.x - c1.x);
-  const catsDistY = Math.abs(c0.y - c1.y);
-
-  if (
-    hugRequested &&
-    catsDistX <= HUG_RANGE_SUB &&
-    catsDistY <= 16 * SUB &&
-    c0.grounded &&
-    c1.grounded
-  ) {
-    if (!c0.hugging || !c1.hugging) {
-      state.hugsShared++;
-      state.events |= EVT_HUG_START;
+  const inWater = inWaterAt(level, e.x, e.y, EGG_W, EGG_H);
+  if (inWater) {
+    e.topY = e.y;
+    if (e.inWaterTicks === 0) w.events |= EV_SPLASH;
+    e.inWaterTicks++;
+    e.airborne = 0;
+    e.vx = (e.vx * 7) >> 3;
+    // buoyancy: bob near the surface
+    e.vy = e.vy > 4 ? 4 : e.vy - 2;
+    if (e.vy < -8) e.vy = -8;
+    if (e.inWaterTicks >= EGG_WATER_TICKS) {
+      bubbleEgg(w);
+      return;
     }
-    c0.hugging = true;
-    c1.hugging = true;
+  } else {
+    e.inWaterTicks = 0;
+    if (inWind(level, w, e.x, e.y, EGG_W, EGG_H)) {
+      e.vy += WIND_ACCEL_Y;
+      if (e.vy < WIND_MAX_RISE_EGG) e.vy = WIND_MAX_RISE_EGG;
+      e.vx = (e.vx * 15) >> 4;
+    } else {
+      e.vy += EGG_GRAVITY;
+      if (e.vy > EGG_MAX_FALL) e.vy = EGG_MAX_FALL;
+    }
+  }
+  if (e.grounded) e.vx = approach(e.vx, 0, 3);
+
+  // Lonely egg hops toward the nearest cat (never off a ledge)
+  let near = false;
+  for (let i = 0; i < 2; i++) {
+    const c = w.cats[i];
+    if (abs(catCenterX(c) - e.x) < 80 * SUB && abs(catCenterY(c) - e.y) < 64 * SUB) near = true;
+  }
+  if (near || !e.grounded) {
+    if (near) e.aloneTicks = 0;
+    e.hopTimer = 0;
+  } else {
+    e.aloneTicks++;
+    if (e.aloneTicks >= EGG_LONELY_TICKS) {
+      e.hopTimer++;
+      if (e.hopTimer >= EGG_HOP_EVERY) {
+        e.hopTimer = 0;
+        const target = nearestFreeCat(w, e.x, e.y);
+        if (target >= 0) {
+          const dir = catCenterX(w.cats[target]) > e.x ? 1 : -1;
+          const aheadX = (e.x + (EGG_W >> 1) + dir * 14 * SUB) >> TILE_SHIFT;
+          const footY = (e.y + EGG_H + 4 * SUB) >> TILE_SHIFT;
+          const ground = solidFor(tileAt(level, aheadX, footY), 2) || solidFor(tileAt(level, aheadX, footY + 1), 2);
+          if (ground) {
+            e.vy = -24;
+            e.vx = dir * 10;
+            e.grounded = 0;
+            e.groundRef = 0;
+            w.events |= EV_EGG_HOP;
+          }
+        }
+      }
+    }
+  }
+
+  e.x = moveH(level, rt, e.x, e.y, EGG_W, EGG_H, e.vx, 2);
+  if (rt.hit) e.vx = -(e.vx >> 1);
+  const impact = e.vy;
+  e.y = moveV(level, rt, e.x, e.y, EGG_W, EGG_H, e.vy, 2);
+  if (rt.grounded) {
+    e.groundRef = rt.landRef;
+    const wasAirborne = e.airborne;
+    e.airborne = 0;
+    const fallPx = (e.y - e.topY) / SUB;
+    if (!e.grounded && fallPx > EGG_CRACK_FALL_PX && rt.landTile !== T_MOSS) {
+      e.topY = e.y;
+      if (damageEgg(w)) return;
+      e.vy = -16;
+      e.grounded = 0;
+    } else if (!e.grounded && impact >= 20) {
+      e.vy = -(impact >> 2); // cute little bounce
+      e.grounded = 0;
+    } else {
+      e.vy = 0;
+      e.grounded = 1;
+    }
+    if (wasAirborne) e.throwChain = 0;
+    e.topY = e.y;
+  } else {
+    e.grounded = 0;
+    e.groundRef = 0;
+    if (rt.ceiling) e.vy = 0;
+    if (e.y < e.topY) e.topY = e.y;
+  }
+
+  if (touchesThorns(level, e.x, e.y, EGG_W, EGG_H) || e.y > (level.height << TILE_SHIFT) + 16 * SUB) {
+    if (!damageEgg(w)) bubbleEgg(w);
+  }
+}
+
+// ============================================================================
+// Purr: boop & hug
+// ============================================================================
+
+function stepPurr(w: WorldState, level: LevelDef, in0: number, in1: number): void {
+  const c0 = w.cats[0];
+  const c1 = w.cats[1];
+  const e = w.egg;
+  const inputs = [in0 & 0xff, in1 & 0xff];
+  const close =
+    abs(c0.x - c1.x) <= HUG_RANGE_SUB &&
+    abs(c0.y - c1.y) <= 16 * SUB &&
+    !c0.bubble && !c1.bubble &&
+    c0.carriedBy === HOLDER_NONE && c1.carriedBy === HOLDER_NONE &&
+    c0.carrying === HOLDER_NONE && c1.carrying === HOLDER_NONE;
+
+  let hugWanted = false;
+  for (let i = 0; i < 2; i++) {
+    const c = w.cats[i];
+    const o = w.cats[1 - i];
+    const held = (inputs[i] & BTN_PURR) !== 0;
+    if (held && !c.bubble) {
+      c.purrHold++;
+      if (c.purrHold > BOOP_MAX_HOLD) hugWanted = true;
+    } else {
+      if (c.purrHold > 0 && c.purrHold <= BOOP_MAX_HOLD && !c.bubble && !o.bubble) {
+        // Boop!
+        if (abs(c.x - o.x) <= BOOP_RANGE_SUB && abs(c.y - o.y) <= 18 * SUB && o.carriedBy === HOLDER_NONE) {
+          const dir = o.x >= c.x ? 1 : -1;
+          c.facing = dir;
+          o.vx += dir * BOOP_PUSH;
+          if (o.grounded) o.vy = -18;
+          c.boops++;
+          c.anim = ANIM_BOOP;
+          c.animTick = 0;
+          w.events |= EV_BOOP;
+        }
+      }
+      c.purrHold = 0;
+    }
+  }
+
+  if (hugWanted && close && c0.grounded && c1.grounded) {
+    if (!c0.hugging || !c1.hugging) {
+      w.hugs++;
+      w.events |= EV_HUG;
+    }
+    c0.hugging = 1;
+    c1.hugging = 1;
     c0.anim = ANIM_HUG;
     c1.anim = ANIM_HUG;
     c0.facing = c0.x <= c1.x ? 1 : -1;
-    c1.facing = c0.x <= c1.x ? -1 : 1;
-
-    // If Egg is Cracked and close to the hugging couple, purr-mend it!
+    c1.facing = -c0.facing;
+    c0.vx = 0;
+    c1.vx = 0;
+    w.hugTicks++;
     const midX = (c0.x + c1.x) >> 1;
     const midY = (c0.y + c1.y) >> 1;
-    const eggNearCouple =
-      egg.holder === HOLDER_CAT0 ||
-      egg.holder === HOLDER_CAT1 ||
-      (Math.abs(egg.x - midX) <= 32 * SUB && Math.abs(egg.y - midY) <= 24 * SUB);
-
-    if (egg.state === EGG_CRACKED && eggNearCouple) {
-      state.hugMendProgress++;
-      if (state.hugMendProgress >= HUG_MEND_TICKS) {
-        egg.state = EGG_INTACT;
-        state.hugMendProgress = 0;
-        state.cracksMended++;
-        state.events |= EVT_EGG_MEND;
+    const eggNear =
+      e.holder === 0 || e.holder === 1 ||
+      (abs(e.x - midX) <= 34 * SUB && abs(e.y - midY) <= 26 * SUB);
+    if (e.state === EGG_CRACKED && eggNear) {
+      w.hugMend++;
+      if (w.hugMend >= HUG_MEND_TICKS) {
+        e.state = EGG_INTACT;
+        w.hugMend = 0;
+        w.mends++;
+        w.events |= EV_MEND;
+      }
+    }
+    // Hug zones (photo spots, shy snails...)
+    const cx0 = c0.x + (CAT_W >> 1);
+    const cx1 = c1.x + (CAT_W >> 1);
+    for (let i = 0; i < level.hugZones.length; i++) {
+      const z = level.hugZones[i];
+      const in0z = cx0 >= z.x && cx0 <= z.x + z.w && c0.y + CAT_H >= z.y && c0.y <= z.y + z.h;
+      const in1z = cx1 >= z.x && cx1 <= z.x + z.w && c1.y + CAT_H >= z.y && c1.y <= z.y + z.h;
+      if (in0z && in1z && w.hugTicks >= 30) {
+        if (z.ch >= 0) w.latched[z.ch] = 1;
+        if (z.photo >= 0 && (w.photos & (1 << z.photo)) === 0) {
+          w.photos |= 1 << z.photo;
+          w.events |= EV_PHOTO;
+          w.evPhoto = z.photo;
+        }
       }
     }
   } else {
-    c0.hugging = false;
-    c1.hugging = false;
-    if (state.hugMendProgress > 0) {
-      state.hugMendProgress--;
-    }
-  }
-
-  // =========================================================================
-  // 5. CHECKPOINT ACTIVATION & SACRED SHRINE VICTORY
-  // =========================================================================
-  for (let i = state.activeCheckpoint + 1; i < level.checkpoints.length; i++) {
-    const cp = level.checkpoints[i];
-    const cpX = cp.tileX * TILE_SUB;
-    const cpY = cp.tileY * TILE_SUB;
-    if (Math.abs(egg.x - cpX) <= 32 * SUB && Math.abs(egg.y - cpY) <= 36 * SUB) {
-      state.activeCheckpoint = i;
-      if (egg.state === EGG_CRACKED) {
-        egg.state = EGG_INTACT;
-        state.cracksMended++;
-      }
-      state.events |= EVT_CHECKPOINT;
-    }
-  }
-
-  // Victory Check: Both Cats + Egg together at the Sacred Moonlit Nest!
-  const goalRangeX = 38 * SUB;
-  const goalRangeY = 34 * SUB;
-  if (
-    Math.abs(c0.x + (CAT_W >> 1) - level.goalX) <= goalRangeX &&
-    Math.abs(c0.y + CAT_H - level.goalY) <= goalRangeY &&
-    Math.abs(c1.x + (CAT_W >> 1) - level.goalX) <= goalRangeX &&
-    Math.abs(c1.y + CAT_H - level.goalY) <= goalRangeY &&
-    Math.abs(egg.x + (EGG_W >> 1) - level.goalX) <= goalRangeX &&
-    Math.abs(egg.y + EGG_H - level.goalY) <= goalRangeY
-  ) {
-    state.completed = true;
-    state.completionTick = state.tick;
-    egg.holder = HOLDER_NONE;
-    egg.x = level.goalX - (EGG_W >> 1);
-    egg.y = level.goalY - EGG_H;
-    egg.vx = 0;
-    egg.vy = 0;
-    egg.state = EGG_HATCHED;
-    state.events |= EVT_VICTORY;
+    c0.hugging = 0;
+    c1.hugging = 0;
+    w.hugTicks = 0;
+    if (w.hugMend > 0) w.hugMend--;
   }
 }
+
+// ============================================================================
+// Crow (finale)
+// ============================================================================
+
+function dropEggFromCrow(w: WorldState): void {
+  const e = w.egg;
+  if (e.holder !== HOLDER_CROW) return;
+  e.holder = HOLDER_NONE;
+  e.vx = 0;
+  e.vy = 0;
+  e.airborne = 1;
+  e.lastThrower = HOLDER_NONE;
+  e.noCatch = 0;
+}
+
+function moveCrowToward(crow: WorldState["crow"], tx: number, ty: number, speed: number): boolean {
+  const dx = tx - crow.x;
+  const dy = ty - crow.y;
+  const adx = abs(dx);
+  const ady = abs(dy);
+  const m = adx > ady ? adx : ady;
+  if (m <= speed) {
+    crow.vx = dx;
+    crow.vy = dy;
+    crow.x = tx;
+    crow.y = ty;
+    return true;
+  }
+  crow.vx = ((dx * speed) / m) | 0;
+  crow.vy = ((dy * speed) / m) | 0;
+  crow.x += crow.vx;
+  crow.y += crow.vy;
+  if (crow.vx !== 0) crow.facing = crow.vx > 0 ? 1 : -1;
+  return false;
+}
+
+function stepCrow(w: WorldState, level: LevelDef): void {
+  const def = level.crow;
+  if (!def) return;
+  const crow = w.crow;
+  const e = w.egg;
+  if (crow.mode === 0) {
+    if (w.signals[def.startCh]) {
+      crow.mode = 1;
+      crow.timer = 100;
+      w.events2 |= EV2_CROW_CAW;
+    }
+    return;
+  }
+  if (crow.mode === 7) {
+    if (crow.y > def.arenaTop - 200 * SUB) {
+      moveCrowToward(crow, def.arenaX1 + 160 * SUB, def.arenaTop - 220 * SUB, 3 * SUB);
+    }
+    return;
+  }
+  if (crow.timer > 0) crow.timer--;
+  const hoverY = def.arenaTop + 12 * SUB;
+  const holder = e.holder;
+
+  // Bonk: a cat jumping into the crow while it carries the egg
+  if (crow.mode === 6 || crow.mode === 8 || crow.mode === 3) {
+    for (let i = 0; i < 2; i++) {
+      const c = w.cats[i];
+      if (c.bubble || c.grounded) continue;
+      if (boxOverlap(c.x, c.y, CAT_W, CAT_H, crow.x - 10 * SUB, crow.y - 8 * SUB, 20 * SUB, 16 * SUB)) {
+        if (crow.mode === 6) {
+          dropEggFromCrow(w);
+          crow.mode = 4;
+          crow.timer = 60;
+          c.vy = -40;
+          w.events2 |= EV2_CROW_BONK;
+        }
+      }
+    }
+  }
+
+  switch (crow.mode) {
+    case 1: {
+      // perch
+      moveCrowToward(crow, def.perchX, def.perchY, 2 * SUB);
+      if (crow.timer === 0) {
+        if (holder === 0 || holder === 1) {
+          crow.mode = 2;
+          crow.timer = 80;
+          w.events2 |= EV2_CROW_CAW;
+        } else if (holder === HOLDER_NONE && e.state !== EGG_SHATTERED) {
+          crow.mode = 8;
+          crow.timer = 0;
+          w.events2 |= EV2_CROW_CAW;
+        } else {
+          crow.timer = 30;
+        }
+      }
+      break;
+    }
+    case 2: {
+      // telegraph above the egg holder
+      if (holder !== 0 && holder !== 1) {
+        crow.mode = holder === HOLDER_NONE ? 8 : 1;
+        crow.timer = 40;
+        break;
+      }
+      const t = w.cats[holder];
+      const tx = t.x + (CAT_W >> 1);
+      moveCrowToward(crow, tx, hoverY, 2 * SUB + 8);
+      crow.tx = tx;
+      crow.ty = t.y + (CAT_H >> 1);
+      if (crow.timer === 0) {
+        crow.mode = 3;
+        crow.timer = 90;
+        w.events2 |= EV2_CROW_DIVE;
+      }
+      break;
+    }
+    case 3: {
+      // dive at the locked spot
+      const arrived = moveCrowToward(crow, crow.tx, crow.ty, 4 * SUB + 8);
+      for (let i = 0; i < 2; i++) {
+        const c = w.cats[i];
+        if (e.holder === i && boxOverlap(c.x - 2 * SUB, c.y - 12 * SUB, CAT_W + 4 * SUB, CAT_H + 12 * SUB, crow.x - 8 * SUB, crow.y - 6 * SUB, 16 * SUB, 12 * SUB)) {
+          // knock the egg loose (soft: arena floor is moss)
+          e.holder = HOLDER_NONE;
+          e.vx = crow.facing * 14;
+          e.vy = -46;
+          e.airborne = 1;
+          e.lastThrower = HOLDER_NONE;
+          e.noCatch = 14;
+          w.events2 |= EV2_CROW_SNATCH;
+          crow.mode = 4;
+          crow.timer = 70;
+        }
+      }
+      if (e.holder === HOLDER_NONE && crow.mode === 3 &&
+          boxOverlap(e.x, e.y, EGG_W, EGG_H, crow.x - 8 * SUB, crow.y - 6 * SUB, 16 * SUB, 12 * SUB) && e.noCatch === 0) {
+        e.holder = HOLDER_CROW;
+        crow.mode = 6;
+        crow.timer = 540;
+        w.events2 |= EV2_CROW_SNATCH;
+      }
+      if (crow.mode === 3 && (arrived || crow.timer === 0)) {
+        crow.mode = 4;
+        crow.timer = 60;
+      }
+      break;
+    }
+    case 4: {
+      moveCrowToward(crow, def.perchX, def.perchY, 2 * SUB + 4);
+      if (crow.timer === 0) {
+        crow.mode = 1;
+        crow.timer = 70;
+      }
+      break;
+    }
+    case 5: {
+      // stunned: drift down a little and wobble
+      crow.vx = 0;
+      crow.vy = 0;
+      if (crow.timer === 0) {
+        if (crow.hp <= 0) {
+          crow.mode = 7;
+          if (def.defeatCh >= 0) w.latched[def.defeatCh] = 1;
+          w.events2 |= EV2_CROW_DEFEAT;
+        } else {
+          crow.mode = 4;
+          crow.timer = 50;
+          w.events2 |= EV2_CROW_CAW;
+        }
+      }
+      break;
+    }
+    case 6: {
+      // carrying the egg: slow lazy patrol (cats can bonk it)
+      const left = def.arenaX0 + 40 * SUB;
+      const right = def.arenaX1 - 40 * SUB;
+      const tx = crow.dives % 2 === 0 ? right : left;
+      if (moveCrowToward(crow, tx, hoverY + 30 * SUB, SUB + 8)) crow.dives++;
+      if (crow.timer === 0) {
+        dropEggFromCrow(w);
+        crow.mode = 4;
+        crow.timer = 60;
+      }
+      break;
+    }
+    case 8: {
+      // chase the loose egg slowly
+      if (holder === 0 || holder === 1) {
+        crow.mode = 1;
+        crow.timer = 50;
+        break;
+      }
+      if (holder !== HOLDER_NONE) break;
+      moveCrowToward(crow, e.x + (EGG_W >> 1), e.y, SUB + 4);
+      if (boxOverlap(e.x, e.y, EGG_W, EGG_H, crow.x - 7 * SUB, crow.y - 6 * SUB, 14 * SUB, 12 * SUB) && e.noCatch === 0) {
+        e.holder = HOLDER_CROW;
+        crow.mode = 6;
+        crow.timer = 480;
+        w.events2 |= EV2_CROW_SNATCH;
+      }
+      break;
+    }
+  }
+}
+
+// ============================================================================
+// Main step
+// ============================================================================
+
+/**
+ * Pure, deterministic 60 Hz world step.
+ * Inputs are 16-bit words: low byte = buttons, high byte = one-shot command.
+ */
+export function stepWorld(w: WorldState, level: LevelDef, in0: number, in1: number): void {
+  w.events = 0;
+  w.events2 = 0;
+  w.evFish = -1;
+  w.evPhoto = -1;
+  w.evBell = -1;
+  w.tick++;
+  const rt = getRuntime(level);
+
+  const cmd0 = (in0 >> 8) & 0xff;
+  const cmd1 = (in1 >> 8) & 0xff;
+  if (cmd0 === CMD_RESTART_ALL || cmd1 === CMD_RESTART_ALL) {
+    restartAll(w, level);
+    return;
+  }
+
+  if (w.completed) {
+    for (let i = 0; i < 2; i++) {
+      w.cats[i].anim = ANIM_VICTORY;
+      w.cats[i].animTick++;
+      w.cats[i].prevButtons = (i === 0 ? in0 : in1) & 0xff;
+    }
+    w.egg.wobble++;
+    return;
+  }
+
+  if (cmd0 === CMD_RESTART_LANTERN || cmd1 === CMD_RESTART_LANTERN) {
+    resetToCheckpoint(w, level);
+    return;
+  }
+
+  if (w.egg.state === EGG_SHATTERED) {
+    w.egg.shatterTimer--;
+    if (w.egg.shatterTimer <= 0) {
+      resetToCheckpoint(w, level);
+      w.resets++;
+    }
+    return;
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const cmd = i === 0 ? cmd0 : cmd1;
+    if (cmd === CMD_BUBBLE && !w.cats[i].bubble && !w.cats[1 - i].bubble) {
+      bubbleCat(w, i, false);
+    }
+  }
+
+  updateSignals(w, level);
+  updateProps(w, level, rt);
+  applyRide(level, rt, w);
+
+  // Carriers step before the carried cat so the carried one follows exactly.
+  const first = w.cats[1].carrying !== HOLDER_NONE ? 1 : 0;
+  stepCat(w, level, rt, first as 0 | 1, first === 0 ? in0 : in1);
+  stepCat(w, level, rt, (1 - first) as 0 | 1, first === 0 ? in1 : in0);
+  if ((w.egg.state as number) === EGG_SHATTERED) return;
+
+  stepEgg(w, level, rt);
+  if ((w.egg.state as number) === EGG_SHATTERED) return;
+
+  stepPurr(w, level, in0, in1);
+  stepCrow(w, level);
+
+  // Lanterns light up near the glowing egg
+  const e = w.egg;
+  for (let i = 0; i < level.lanterns.length; i++) {
+    const l = level.lanterns[i];
+    const s = w.lanterns[i];
+    if (s.lit) continue;
+    if (abs(e.x + (EGG_W >> 1) - l.x) <= 26 * SUB && abs(e.y + EGG_H - l.y) <= 34 * SUB) {
+      s.lit = 1;
+      if (l.ch >= 0) w.latched[l.ch] = 1;
+      w.events |= EV_LANTERN;
+    }
+  }
+
+  // Checkpoints: the egg arriving at a lantern shrine
+  for (let i = w.checkpoint + 1; i < level.checkpoints.length; i++) {
+    const cp = level.checkpoints[i];
+    if (abs(e.x + (EGG_W >> 1) - cp.x) <= 34 * SUB && abs(e.y + EGG_H - cp.y) <= 48 * SUB && e.state !== EGG_SHATTERED) {
+      w.checkpoint = i;
+      if (e.state === EGG_CRACKED) {
+        e.state = EGG_INTACT;
+        w.mends++;
+      }
+      w.events |= EV_CHECKPOINT;
+    }
+  }
+
+  // Golden fish
+  for (let i = 0; i < level.fish.length; i++) {
+    const bit = 1 << i;
+    if ((w.fishMask & bit) !== 0) continue;
+    const f = level.fish[i];
+    for (let c = 0; c < 2; c++) {
+      const cat = w.cats[c];
+      if (cat.bubble) continue;
+      if (boxOverlap(cat.x, cat.y, CAT_W, CAT_H, f.x - 6 * SUB, f.y - 6 * SUB, 12 * SUB, 12 * SUB)) {
+        w.fishMask = (w.fishMask | bit) >>> 0;
+        if (c === 1) w.fishOwner = (w.fishOwner | bit) >>> 0;
+        cat.fish++;
+        w.events |= EV_FISH;
+        w.evFish = i;
+        break;
+      }
+    }
+  }
+
+  // Victory: both cats + egg at the Moon Nest, sharing a hug
+  const c0 = w.cats[0];
+  const c1 = w.cats[1];
+  const nx = level.nestX;
+  const ny = level.nestY;
+  const rx = 44 * SUB;
+  const ry = 40 * SUB;
+  if (
+    c0.hugging && c1.hugging &&
+    abs(catCenterX(c0) - nx) <= rx && abs(c0.y + CAT_H - ny) <= ry &&
+    abs(catCenterX(c1) - nx) <= rx && abs(c1.y + CAT_H - ny) <= ry &&
+    abs(e.x + (EGG_W >> 1) - nx) <= rx + 16 * SUB && abs(e.y + EGG_H - ny) <= ry + 16 * SUB &&
+    w.hugTicks >= 40
+  ) {
+    w.completed = 1;
+    w.completionTick = w.tick;
+    e.holder = HOLDER_NONE;
+    e.x = nx - (EGG_W >> 1);
+    e.y = ny - EGG_H - 4 * SUB;
+    e.vx = 0;
+    e.vy = 0;
+    e.state = EGG_HATCHED;
+    w.events |= EV_VICTORY;
+    w.events2 |= EV2_HATCH_START;
+  }
+}
+

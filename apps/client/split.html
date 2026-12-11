@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>paws split test</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #120c22; }
+      body { display: flex; flex-direction: column; }
+      .row { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+      iframe { flex: 1; border: 0; }
+      #bar { color: #fff; font: 12px monospace; padding: 4px; }
+    </style>
+  </head>
+  <body>
+    <div id="bar"></div>
+    <div class="row">
+      <iframe id="a"></iframe>
+      <iframe id="b"></iframe>
+    </div>
+    <script>
+      const p = new URLSearchParams(location.search);
+      const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let code = p.get("room");
+      if (!code) { code = ""; for (let i = 0; i < 4; i++) code += A[Math.floor(Math.random() * A.length)]; }
+      const extra = p.get("ready") === "0" ? "" : "&autoready=1";
+      document.getElementById("bar").textContent = "room " + code + " (dev split harness)";
+      document.getElementById("a").src = `/?dev=1&autojoin=1&room=${code}${extra}&peer=a`;
+      setTimeout(() => (document.getElementById("b").src = `/?dev=1&autojoin=1&room=${code}${extra}&peer=b`), 700);
+    </script>
+  </body>
+</html>

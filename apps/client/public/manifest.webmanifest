@@ -1,10 +1,10 @@
 {
   "name": "Yin & Yang Paws",
-  "short_name": "YinYangPaws",
-  "description": "2D Pixel Co-op Expedition Platformer for Couples",
+  "short_name": "Paws",
+  "description": "A cozy pixel co-op adventure for two cats and one very precious egg.",
   "start_url": "/",
   "display": "fullscreen",
   "orientation": "landscape",
-  "background_color": "#0b0c14",
-  "theme_color": "#0b0c14"
+  "background_color": "#120c22",
+  "theme_color": "#1a1430"
 }
