@@ -1,283 +1,274 @@
-import {
-  HOLDER_NONE,
-  OP_C2S_INPUT,
-  OP_PING_EMOTE,
-  OP_RESTART_LEVEL,
-  OP_ROOM_STATE,
-  OP_S2C_SNAPSHOT,
-} from "./constants";
+import { ByteReader, ByteWriter, readWorld, writeWorld } from "./serialize";
 import type { WorldState } from "./types";
 
 /**
- * Zero-GC Binary Protocol over WebSocket ArrayBuffers:
- *  - C2S_INPUT      (6 bytes):  [u8 op, u16 tickSeq, u8 buttons, u8 emote, u8 reserved]
- *  - S2C_SNAPSHOT   (48 bytes): [u8 op, u32 tick,
- *                                2 x Cat(i16 x, i16 y, i8 vx, i8 vy, u8 flags, u8 carryFlags),
- *                                Egg(i16 x, i16 y, i8 vx, i8 vy, u8 state, u8 holder),
- *                                i16 raft0X, i16 gate0Y, i16 gate1Y, u8 plateMask, u8 cp,
- *                                u16 catches, u16 hugs, u8 mended, u8 completed, u16 events]
- *  - PING_EMOTE     (7 bytes):  [u8 op, u8 slot, u8 emoteId, i16 worldPxX, i16 worldPxY]
- *  - ROOM_STATE     (10 bytes): [u8 op, u8 assignedSlot, u8 connectedMask, u8 readyMask, u32 reconnectToken, u16 pingEchoTick]
- *  - RESTART_LEVEL  (2 bytes):  [u8 op, u8 fullReset]
+ * Protocol v2 (binary WebSocket messages).
+ *
+ * The game uses ROLLBACK netcode: both phones run the same deterministic sim
+ * and only exchange inputs. The Durable Object relays inputs, keeps the
+ * authoritative confirmed simulation (for reconnects & desync checks), and runs
+ * the lobby.
  */
+export const PROTOCOL_VERSION = 2;
 
-export const PACKET_INPUT_SIZE = 6;
-export const PACKET_SNAPSHOT_SIZE = 48;
-export const PACKET_PING_SIZE = 7;
-export const PACKET_ROOM_SIZE = 10;
-export const PACKET_RESTART_SIZE = 2;
+// Client -> Server
+export const C_INPUT = 0x10;
+export const C_LOBBY = 0x11; // ready / swap cats
+export const C_EMOTE = 0x12;
+export const C_PAUSE = 0x13;
+export const C_RESYNC = 0x14;
+export const C_PING = 0x15;
 
-export interface DecodedInput {
-  seq: number;
-  buttons: number;
-  emote: number;
-}
+// Server -> Client
+export const S_WELCOME = 0x20;
+export const S_LOBBY = 0x21;
+export const S_START = 0x22;
+export const S_INPUT = 0x23;
+export const S_CHECK = 0x24;
+export const S_EMOTE = 0x25;
+export const S_PEER = 0x26;
+export const S_PONG = 0x27;
+export const S_ERROR = 0x28;
 
-export interface DecodedPing {
+export const LOBBY_READY = 1;
+export const LOBBY_UNREADY = 2;
+export const LOBBY_SWAP = 3;
+
+export const ERR_FULL = 1;
+export const ERR_VERSION = 2;
+
+const w = new ByteWriter(1024);
+
+// ----------------------------------------------------------------------------
+// Inputs
+// ----------------------------------------------------------------------------
+export interface InputBatch {
   slot: number;
-  emoteId: number;
-  worldPxX: number;
-  worldPxY: number;
+  start: number; // first frame number
+  inputs: number[]; // 16-bit input words
+  adv: number; // sender's smoothed frame advantage (x4, clamped to i8)
 }
 
-export interface DecodedRoomMeta {
-  assignedSlot: number;
-  connectedMask: number;
-  readyMask: number;
-  reconnectToken: number;
-  pingEchoTick: number;
+export function encodeClientInput(start: number, inputs: ArrayLike<number>, count: number, adv: number): Uint8Array {
+  w.reset();
+  w.u8(C_INPUT);
+  w.u32(start);
+  w.u8(count);
+  for (let i = 0; i < count; i++) w.u16(inputs[i]);
+  w.u8(adv & 0xff);
+  return w.copy();
 }
 
-function clampI8(v: number): number {
-  return v < -127 ? -127 : v > 127 ? 127 : v | 0;
+export function decodeClientInput(buf: Uint8Array, out: InputBatch): boolean {
+  const r = new ByteReader(buf);
+  if (r.u8() !== C_INPUT) return false;
+  out.start = r.u32();
+  const n = r.u8();
+  out.inputs.length = 0;
+  for (let i = 0; i < n; i++) out.inputs.push(r.u16());
+  const a = r.u8();
+  out.adv = a > 127 ? a - 256 : a;
+  return r.ok;
 }
 
-function clampI16(v: number): number {
-  return v < -32767 ? -32767 : v > 32767 ? 32767 : v | 0;
+export function encodeServerInput(slot: number, start: number, inputs: ArrayLike<number>, count: number, adv: number): Uint8Array {
+  w.reset();
+  w.u8(S_INPUT);
+  w.u8(slot);
+  w.u32(start);
+  w.u8(count);
+  for (let i = 0; i < count; i++) w.u16(inputs[i]);
+  w.u8(adv & 0xff);
+  return w.copy();
 }
 
-export function encodeInput(
-  outBuf: ArrayBuffer,
-  seq: number,
-  buttons: number,
-  emote = 0,
-): Uint8Array {
-  const dv = new DataView(outBuf, 0, PACKET_INPUT_SIZE);
-  dv.setUint8(0, OP_C2S_INPUT);
-  dv.setUint16(1, seq & 0xffff, true);
-  dv.setUint8(3, buttons & 0xff);
-  dv.setUint8(4, emote & 0xff);
-  dv.setUint8(5, (buttons ^ (seq & 0xff)) & 0xff);
-  return new Uint8Array(outBuf, 0, PACKET_INPUT_SIZE);
+export function decodeServerInput(buf: Uint8Array, out: InputBatch): boolean {
+  const r = new ByteReader(buf);
+  if (r.u8() !== S_INPUT) return false;
+  out.slot = r.u8();
+  out.start = r.u32();
+  const n = r.u8();
+  out.inputs.length = 0;
+  for (let i = 0; i < n; i++) out.inputs.push(r.u16());
+  const a = r.u8();
+  out.adv = a > 127 ? a - 256 : a;
+  return r.ok;
 }
 
-export function decodeInput(buf: ArrayBufferLike, out: DecodedInput): boolean {
-  if (buf.byteLength < PACKET_INPUT_SIZE) return false;
-  const dv = new DataView(buf);
-  if (dv.getUint8(0) !== OP_C2S_INPUT) return false;
-  out.seq = dv.getUint16(1, true);
-  out.buttons = dv.getUint8(3);
-  out.emote = dv.getUint8(4);
-  return true;
+// ----------------------------------------------------------------------------
+// Lobby / presence
+// ----------------------------------------------------------------------------
+export interface WelcomeMsg {
+  version: number;
+  slot: number;
+  token: number;
+  phase: number; // 0 lobby, 1 playing
 }
 
-export function encodeSnapshot(outBuf: ArrayBuffer, state: WorldState): Uint8Array {
-  const dv = new DataView(outBuf, 0, PACKET_SNAPSHOT_SIZE);
-  dv.setUint8(0, OP_S2C_SNAPSHOT);
-  dv.setUint32(1, state.tick >>> 0, true);
-
-  let offset = 5;
-  for (let i = 0; i < 2; i++) {
-    const c = state.cats[i];
-    dv.setInt16(offset, clampI16(c.x), true);
-    dv.setInt16(offset + 2, clampI16(c.y), true);
-    dv.setInt8(offset + 4, clampI8(c.vx));
-    dv.setInt8(offset + 5, clampI8(c.vy));
-    const flags =
-      (c.facing === 1 ? 1 : 0) |
-      (c.grounded ? 2 : 0) |
-      (c.inWater ? 4 : 0) |
-      (c.onCat ? 8 : 0) |
-      (c.hugging ? 16 : 0) |
-      ((c.anim & 0x07) << 5);
-    const carryFlags =
-      ((c.carriedBy === HOLDER_NONE ? 3 : c.carriedBy) & 0x03) |
-      (((c.carryingCat === HOLDER_NONE ? 3 : c.carryingCat) & 0x03) << 2) |
-      ((c.actionHoldTicks > 15 ? 15 : c.actionHoldTicks) << 4);
-    dv.setUint8(offset + 6, flags);
-    dv.setUint8(offset + 7, carryFlags);
-    offset += 8;
-  }
-
-  // Egg (offset = 21..29)
-  const e = state.egg;
-  dv.setInt16(21, clampI16(e.x), true);
-  dv.setInt16(23, clampI16(e.y), true);
-  dv.setInt8(25, clampI8(e.vx));
-  dv.setInt8(26, clampI8(e.vy));
-  dv.setUint8(27, (e.state & 0x07) | (e.grounded ? 8 : 0) | (e.airborneFromThrow ? 16 : 0));
-  dv.setUint8(28, e.holder & 0xff);
-
-  // Dynamic World Props (offset = 29..47)
-  dv.setInt16(29, clampI16(state.rafts[0]?.x ?? 0), true);
-  dv.setInt16(31, clampI16(state.gates[0]?.y ?? 0), true);
-  dv.setInt16(33, clampI16(state.gates[1]?.y ?? 0), true);
-
-  let plateMask = 0;
-  for (let i = 0; i < state.platePressed.length; i++) {
-    if (state.platePressed[i]) plateMask |= 1 << i;
-  }
-  const latchMask =
-    ((state.gates[0]?.latched ? 1 : 0) << 4) |
-    ((state.gates[1]?.latched ? 1 : 0) << 5);
-  dv.setUint8(35, plateMask | latchMask);
-  dv.setUint8(36, state.activeCheckpoint & 0xff);
-
-  dv.setUint16(37, state.midAirCatches & 0xffff, true);
-  dv.setUint16(39, state.hugsShared & 0xffff, true);
-  dv.setUint8(41, state.cracksMended & 0xff);
-  dv.setUint8(
-    42,
-    (state.completed ? 1 : 0) | ((Math.min(127, state.hugMendProgress) & 0x7f) << 1),
-  );
-  dv.setUint16(43, state.events & 0xffff, true);
-  dv.setUint16(45, state.resetsCount & 0xffff, true);
-  dv.setUint8(47, e.shatterTimer & 0xff);
-
-  return new Uint8Array(outBuf, 0, PACKET_SNAPSHOT_SIZE);
+export function encodeWelcome(m: WelcomeMsg): Uint8Array {
+  w.reset();
+  w.u8(S_WELCOME);
+  w.u8(m.version);
+  w.u8(m.slot);
+  w.u32(m.token);
+  w.u8(m.phase);
+  return w.copy();
 }
 
-export function decodeSnapshot(buf: ArrayBufferLike, target: WorldState): boolean {
-  if (buf.byteLength < PACKET_SNAPSHOT_SIZE) return false;
-  const dv = new DataView(buf);
-  if (dv.getUint8(0) !== OP_S2C_SNAPSHOT) return false;
-
-  target.tick = dv.getUint32(1, true);
-  let offset = 5;
-  for (let i = 0; i < 2; i++) {
-    const c = target.cats[i];
-    c.x = dv.getInt16(offset, true);
-    c.y = dv.getInt16(offset + 2, true);
-    c.vx = dv.getInt8(offset + 4);
-    c.vy = dv.getInt8(offset + 5);
-    const flags = dv.getUint8(offset + 6);
-    const carryFlags = dv.getUint8(offset + 7);
-    c.facing = (flags & 1) !== 0 ? 1 : -1;
-    c.grounded = (flags & 2) !== 0;
-    c.inWater = (flags & 4) !== 0;
-    c.onCat = (flags & 8) !== 0;
-    c.hugging = (flags & 16) !== 0;
-    c.anim = (flags >> 5) & 0x07;
-
-    const cb = carryFlags & 0x03;
-    const cc = (carryFlags >> 2) & 0x03;
-    c.carriedBy = cb === 3 ? HOLDER_NONE : cb;
-    c.carryingCat = cc === 3 ? HOLDER_NONE : cc;
-    c.actionHoldTicks = (carryFlags >> 4) & 0x0f;
-    offset += 8;
-  }
-
-  const e = target.egg;
-  e.x = dv.getInt16(21, true);
-  e.y = dv.getInt16(23, true);
-  e.vx = dv.getInt8(25);
-  e.vy = dv.getInt8(26);
-  const eFlags = dv.getUint8(27);
-  e.state = eFlags & 0x07;
-  e.grounded = (eFlags & 8) !== 0;
-  e.airborneFromThrow = (eFlags & 16) !== 0;
-  e.holder = dv.getUint8(28);
-
-  if (target.rafts[0]) target.rafts[0].x = dv.getInt16(29, true);
-  if (target.gates[0]) target.gates[0].y = dv.getInt16(31, true);
-  if (target.gates[1]) target.gates[1].y = dv.getInt16(33, true);
-
-  const mask = dv.getUint8(35);
-  for (let i = 0; i < target.platePressed.length; i++) {
-    target.platePressed[i] = (mask & (1 << i)) !== 0 ? 1 : 0;
-  }
-  if (target.gates[0]) target.gates[0].latched = (mask & (1 << 4)) !== 0;
-  if (target.gates[1]) target.gates[1].latched = (mask & (1 << 5)) !== 0;
-
-  target.activeCheckpoint = dv.getUint8(36);
-  target.midAirCatches = dv.getUint16(37, true);
-  target.hugsShared = dv.getUint16(39, true);
-  target.cracksMended = dv.getUint8(41);
-
-  const compMend = dv.getUint8(42);
-  const wasCompleted = target.completed;
-  target.completed = (compMend & 1) !== 0;
-  if (target.completed && !wasCompleted) {
-    target.completionTick = target.tick;
-  }
-  target.hugMendProgress = (compMend >> 1) & 0x7f;
-  target.events = dv.getUint16(43, true);
-  target.resetsCount = dv.getUint16(45, true);
-  e.shatterTimer = dv.getUint8(47);
-
-  return true;
+export function decodeWelcome(buf: Uint8Array, out: WelcomeMsg): boolean {
+  const r = new ByteReader(buf);
+  if (r.u8() !== S_WELCOME) return false;
+  out.version = r.u8();
+  out.slot = r.u8();
+  out.token = r.u32();
+  out.phase = r.u8();
+  return r.ok;
 }
 
-export function encodePing(
-  outBuf: ArrayBuffer,
-  slot: number,
-  emoteId: number,
-  worldPxX: number,
-  worldPxY: number,
-): Uint8Array {
-  const dv = new DataView(outBuf, 0, PACKET_PING_SIZE);
-  dv.setUint8(0, OP_PING_EMOTE);
-  dv.setUint8(1, slot & 0xff);
-  dv.setUint8(2, emoteId & 0xff);
-  dv.setInt16(3, clampI16(worldPxX), true);
-  dv.setInt16(5, clampI16(worldPxY), true);
-  return new Uint8Array(outBuf, 0, PACKET_PING_SIZE);
+export interface LobbyMsg {
+  connected: number; // bitmask by slot
+  ready: number; // bitmask by slot
+  yourSlot: number;
+  checkpoint: number; // saved progress (lantern index)
 }
 
-export function decodePing(buf: ArrayBufferLike, out: DecodedPing): boolean {
-  if (buf.byteLength < PACKET_PING_SIZE) return false;
-  const dv = new DataView(buf);
-  if (dv.getUint8(0) !== OP_PING_EMOTE) return false;
-  out.slot = dv.getUint8(1);
-  out.emoteId = dv.getUint8(2);
-  out.worldPxX = dv.getInt16(3, true);
-  out.worldPxY = dv.getInt16(5, true);
-  return true;
+export function encodeLobby(m: LobbyMsg): Uint8Array {
+  w.reset();
+  w.u8(S_LOBBY);
+  w.u8(m.connected);
+  w.u8(m.ready);
+  w.u8(m.yourSlot);
+  w.u8(m.checkpoint);
+  return w.copy();
 }
 
-export function encodeRoomMeta(
-  outBuf: ArrayBuffer,
-  assignedSlot: number,
-  connectedMask: number,
-  readyMask: number,
-  reconnectToken: number,
-  pingEchoTick: number,
-): Uint8Array {
-  const dv = new DataView(outBuf, 0, PACKET_ROOM_SIZE);
-  dv.setUint8(0, OP_ROOM_STATE);
-  dv.setUint8(1, assignedSlot & 0xff);
-  dv.setUint8(2, connectedMask & 0xff);
-  dv.setUint8(3, readyMask & 0xff);
-  dv.setUint32(4, reconnectToken >>> 0, true);
-  dv.setUint16(8, pingEchoTick & 0xffff, true);
-  return new Uint8Array(outBuf, 0, PACKET_ROOM_SIZE);
+export function decodeLobby(buf: Uint8Array, out: LobbyMsg): boolean {
+  const r = new ByteReader(buf);
+  if (r.u8() !== S_LOBBY) return false;
+  out.connected = r.u8();
+  out.ready = r.u8();
+  out.yourSlot = r.u8();
+  out.checkpoint = r.u8();
+  return r.ok;
 }
 
-export function decodeRoomMeta(buf: ArrayBufferLike, out: DecodedRoomMeta): boolean {
-  if (buf.byteLength < PACKET_ROOM_SIZE) return false;
-  const dv = new DataView(buf);
-  if (dv.getUint8(0) !== OP_ROOM_STATE) return false;
-  out.assignedSlot = dv.getUint8(1);
-  out.connectedMask = dv.getUint8(2);
-  out.readyMask = dv.getUint8(3);
-  out.reconnectToken = dv.getUint32(4, true);
-  out.pingEchoTick = dv.getUint16(8, true);
-  return true;
+export function encodeClientLobby(action: number): Uint8Array {
+  return new Uint8Array([C_LOBBY, action & 0xff]);
 }
 
-export function encodeRestart(outBuf: ArrayBuffer, fullReset: boolean): Uint8Array {
-  const dv = new DataView(outBuf, 0, PACKET_RESTART_SIZE);
-  dv.setUint8(0, OP_RESTART_LEVEL);
-  dv.setUint8(1, fullReset ? 1 : 0);
-  return new Uint8Array(outBuf, 0, PACKET_RESTART_SIZE);
+export function encodePeer(connected: number, paused: number): Uint8Array {
+  return new Uint8Array([S_PEER, connected & 0xff, paused & 0xff]);
+}
+
+export function encodeClientPause(paused: boolean): Uint8Array {
+  return new Uint8Array([C_PAUSE, paused ? 1 : 0]);
+}
+
+export function encodeResyncRequest(): Uint8Array {
+  return new Uint8Array([C_RESYNC]);
+}
+
+export function encodeError(code: number): Uint8Array {
+  return new Uint8Array([S_ERROR, code & 0xff]);
+}
+
+// ----------------------------------------------------------------------------
+// Start / resync: full world state at a frame + pending inputs for both slots
+// ----------------------------------------------------------------------------
+export interface StartMsg {
+  slot: number;
+  frame: number;
+  inputs0: number[];
+  inputs1: number[];
+}
+
+export function encodeStart(slot: number, world: WorldState, inputs0: ArrayLike<number>, n0: number, inputs1: ArrayLike<number>, n1: number): Uint8Array {
+  w.reset();
+  w.u8(S_START);
+  w.u8(slot);
+  w.u32(world.tick);
+  w.u16(n0);
+  for (let i = 0; i < n0; i++) w.u16(inputs0[i]);
+  w.u16(n1);
+  for (let i = 0; i < n1; i++) w.u16(inputs1[i]);
+  writeWorld(world, w);
+  return w.copy();
+}
+
+export function decodeStart(buf: Uint8Array, world: WorldState, out: StartMsg): boolean {
+  const r = new ByteReader(buf);
+  if (r.u8() !== S_START) return false;
+  out.slot = r.u8();
+  out.frame = r.u32();
+  const n0 = r.u16();
+  out.inputs0.length = 0;
+  for (let i = 0; i < n0; i++) out.inputs0.push(r.u16());
+  const n1 = r.u16();
+  out.inputs1.length = 0;
+  for (let i = 0; i < n1; i++) out.inputs1.push(r.u16());
+  readWorld(world, r);
+  return r.ok && world.tick === out.frame;
+}
+
+// ----------------------------------------------------------------------------
+// Checksums, emotes, ping
+// ----------------------------------------------------------------------------
+export function encodeCheck(frame: number, sum: number): Uint8Array {
+  w.reset();
+  w.u8(S_CHECK);
+  w.u32(frame);
+  w.u32(sum);
+  return w.copy();
+}
+
+export function decodeCheck(buf: Uint8Array): { frame: number; sum: number } | null {
+  const r = new ByteReader(buf);
+  if (r.u8() !== S_CHECK) return null;
+  const frame = r.u32();
+  const sum = r.u32();
+  return r.ok ? { frame, sum } : null;
+}
+
+export interface EmoteMsg {
+  slot: number;
+  emote: number;
+  x: number; // world pixels
+  y: number;
+}
+
+export function encodeEmote(op: number, m: EmoteMsg): Uint8Array {
+  w.reset();
+  w.u8(op);
+  w.u8(m.slot);
+  w.u8(m.emote);
+  w.u16(m.x);
+  w.u16(m.y);
+  return w.copy();
+}
+
+export function decodeEmote(buf: Uint8Array, out: EmoteMsg): boolean {
+  const r = new ByteReader(buf);
+  r.u8();
+  out.slot = r.u8();
+  out.emote = r.u8();
+  out.x = r.u16();
+  out.y = r.u16();
+  return r.ok;
+}
+
+export function encodePing(op: number, t: number): Uint8Array {
+  w.reset();
+  w.u8(op);
+  w.u32(t >>> 0);
+  return w.copy();
+}
+
+export function decodePingTime(buf: Uint8Array): number {
+  const r = new ByteReader(buf);
+  r.u8();
+  return r.u32();
+}
+
+export function opOf(buf: Uint8Array): number {
+  return buf.length > 0 ? buf[0] : 0;
 }
