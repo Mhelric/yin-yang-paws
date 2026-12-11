@@ -75,7 +75,7 @@ export const THEMES: Record<ZoneTheme, Theme> = {
     dirt: "#4a3c5a", dirtDark: "#2e2440", dirtLight: "#655478",
     stone: "#5a5070", stoneDark: "#3a3250", stoneLight: "#7c7098",
     water: "#3a6ac0", waterHi: "#9ad0ff", waterDeep: "#203c80",
-    ambient: "#2a1a60", ambientAlpha: 0.18, dark: 0.86, particles: "fireflies", cloud: "#5a4a80",
+    ambient: "#2a1a60", ambientAlpha: 0.12, dark: 0.8, particles: "fireflies", cloud: "#5a4a80",
   },
   temple: {
     skyTop: "#141a40", skyBottom: "#3a3a78", sun: "#f4f0ff", sunY: 0.18, isMoon: true,

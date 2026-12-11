@@ -154,6 +154,8 @@ export class Scene {
   private ambientT = 0;
   private emoteBubbles: (Bubble | null)[] = [null, null];
   private signBubble: { i: number; t: number } = { i: -1, t: 0 };
+  /** sign hint bubbles (off on the title screen) */
+  showSigns = true;
 
   constructor(private readonly level: LevelDef) {
     this.terrain = new TerrainRenderer(level);
@@ -525,7 +527,7 @@ export class Scene {
       this.capture(ctx.canvas);
       this.capture = null;
     }
-    this.drawSignBubble(ctx, w, camX, camY, W);
+    if (this.showSigns) this.drawSignBubble(ctx, w, camX, camY, W);
     this.drawEmoteBubbles(ctx, w, camX, camY);
     this.texts.draw(ctx, camX, camY);
     if (localSlot >= 0) this.drawPartnerArrow(ctx, w, 1 - localSlot, camX, camY, W, H);
@@ -846,7 +848,7 @@ export class Scene {
     if (e.state !== EGG_SHATTERED) hole(px(e.x + (EGG_W >> 1)), px(e.y + (EGG_H >> 1)), 92 + Math.sin(performance.now() * 0.004) * 4);
     for (let s = 0; s < 2; s++) {
       const c = w.cats[s];
-      hole(px(c.x + (CAT_W >> 1)), px(c.y + (CAT_H >> 1)), 40);
+      hole(px(c.x + (CAT_W >> 1)), px(c.y + (CAT_H >> 1)), 68);
     }
     const L = this.level;
     for (let i = 0; i < L.lanterns.length; i++) {

@@ -107,6 +107,8 @@ export async function keepAwake(on: boolean): Promise<void> {
 
 export function vibrate(pattern: number | number[]): void {
   try {
+    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+    if (ua && !ua.hasBeenActive) return; // browsers block it before the first tap
     if (navigator.vibrate) navigator.vibrate(pattern);
   } catch {
     // ignore

@@ -166,6 +166,7 @@ export class TerrainRenderer {
     switch (t) {
       case T_EARTH:
         this.earth(ctx, th, x, y, h, airUp, airDn, airL, airR);
+        this.earthDepth(ctx, tx, ty, x, y, h, airL, airR, airDn);
         break;
       case T_STONE:
         this.stone(ctx, th, x, y, tx, ty, h, airUp, airDn, airL, airR);
@@ -191,6 +192,58 @@ export class TerrainRenderer {
       case T_PAPER:
         this.colourTile(ctx, x, y, PAPER, lf !== T_PAPER, rt !== T_PAPER, h, false);
         break;
+    }
+  }
+
+  /** deeper soil gets darker, plus the odd buried treasure */
+  private earthDepth(ctx: CanvasRenderingContext2D, tx: number, ty: number, x: number, y: number, h: number, airL: boolean, airR: boolean, airDn: boolean): void {
+    // distance (in tiles) to the nearest open/other tile — smooth inset shading
+    let d = 4;
+    for (let r = 1; r <= 4 && d === 4; r++) {
+      for (let k = -r; k <= r; k++) {
+        if (
+          this.tile(tx + k, ty - r) !== T_EARTH || this.tile(tx + k, ty + r) !== T_EARTH ||
+          this.tile(tx - r, ty + k) !== T_EARTH || this.tile(tx + r, ty + k) !== T_EARTH
+        ) {
+          d = r - 1;
+          break;
+        }
+      }
+    }
+    if (d >= 1) {
+      ctx.fillStyle = `rgba(40,16,40,${Math.min(0.28, d * 0.07).toFixed(2)})`;
+      ctx.fillRect(x, y, TS, TS);
+    }
+    if (d === 1) {
+      // soft band where topsoil meets the deeper layer
+      ctx.fillStyle = "rgba(40,16,40,0.08)";
+      ctx.fillRect(x, y, TS, 3);
+    }
+    if (d >= 2 && !airL && !airR && !airDn) {
+      const r = (h >>> 10) & 255;
+      if (r < 10) {
+        // chunky rock
+        ctx.fillStyle = "#5a4a58";
+        ctx.fillRect(x + 4, y + 6, 8, 5);
+        ctx.fillRect(x + 5, y + 5, 6, 7);
+        ctx.fillStyle = "#857487";
+        ctx.fillRect(x + 5, y + 6, 4, 2);
+        ctx.fillStyle = "#3c3040";
+        ctx.fillRect(x + 6, y + 11, 6, 1);
+      } else if (r === 77 || r === 141) {
+        // a fish skeleton someone buried long ago
+        ctx.fillStyle = "#e8dcc8";
+        ctx.fillRect(x + 3, y + 8, 9, 1);
+        for (let i = 0; i < 3; i++) ctx.fillRect(x + 5 + i * 2, y + 6, 1, 5);
+        ctx.fillRect(x + 12, y + 7, 2, 3);
+        ctx.fillRect(x + 1, y + 7, 2, 1);
+        ctx.fillRect(x + 1, y + 9, 2, 1);
+      } else if (r < 40) {
+        // strata line
+        ctx.fillStyle = "rgba(255,220,180,0.10)";
+        const yy = y + 4 + (r & 7);
+        ctx.fillRect(x, yy, TS, 1);
+      }
     }
   }
 

@@ -34,7 +34,7 @@ import {
 type ScreenId = "title" | "join" | "lobby" | "game" | "ending";
 type Overlay = null | "pause" | "settings" | "help" | "emote" | "confirmLeave" | "confirmRestart";
 
-const PHOTO_CAPTIONS = ["sunrise bench", "koi pond", "bamboo shrine", "sunset ridge", "firefly glow", "moon temple", "summit", "home"];
+const PHOTO_CAPTIONS = ["sunrise", "koi pond", "shrine", "sunset", "fireflies", "moon gate", "summit", "home"];
 const TIPS = [
   "the egg is too heavy to jump with. toss it!",
   "stand on your partner's head to reach high ledges",
@@ -84,6 +84,8 @@ export class App {
     private readonly audio: AudioEngine,
     private readonly level: LevelDef,
   ) {
+    controls.sizeScale = this.settings.touchSize;
+    controls.layout();
     controls.onTap = (x, y) => this.tap(x, y);
     controls.onNav = (k) => this.nav(k);
     controls.onFirstGesture = () => {
@@ -409,7 +411,11 @@ export class App {
     else if (id === "sfx") {
       this.settings.sfx = v;
       this.audio.play("boop", 1);
-    } else if (id === "touch") this.settings.touchSize = 0.85 + v * 0.4;
+    } else if (id === "touch") {
+      this.settings.touchSize = 0.85 + v * 0.4;
+      this.controls.sizeScale = this.settings.touchSize;
+      this.controls.layout();
+    }
     this.applySettingsToGame();
   }
 
@@ -480,6 +486,7 @@ export class App {
     if (this.screen === "title" || this.screen === "join" || (this.screen === "lobby" && !(g && g.started))) {
       if (!this.titleScene) {
         this.titleScene = new Scene(this.level);
+        this.titleScene.showSigns = false;
         this.titleWorld = createWorldState(this.level, 0);
       }
       const tw = this.titleWorld as WorldState;
@@ -840,12 +847,11 @@ export class App {
     // touch controls
     const c = this.controls;
     const showTouch = c.touchMode;
-    const k = this.settings.touchSize;
     for (const b of c.touchButtons) {
       if (b.id === "bubble" && !c.showBubbleButton) continue;
       const isSmall = b.id === "pause" || b.id === "emote" || b.id === "bubble";
       if (!showTouch && !isSmall) continue;
-      const r = Math.round(b.r * (isSmall ? 1 : k));
+      const r = b.r;
       const down = c.isPressed(b.id);
       const alpha = isSmall ? 0.9 : down ? 0.85 : 0.5;
       ctx.globalAlpha = alpha;
@@ -1038,10 +1044,10 @@ export class App {
       const lines: [string, string][] = [
         ["move", "left thumb anywhere  /  A D or arrows"],
         ["jump", "▲ button  /  W, space"],
-        ["grab", "pick up the egg or your partner"],
+        ["grab", "pick up the egg or your partner  /  J or F"],
         ["throw", "hold grab to aim (up/down), let go to throw"],
-        ["purr ♥", "tap: boop!  hold together: hug"],
-        ["float", "the bubble button floats you to your partner"],
+        ["purr ♥", "tap: boop!  hold together: hug  /  L or G"],
+        ["float", "bubble button floats you to your partner  /  B"],
         ["emotes", "! button  /  keys 1-6"],
       ];
       let y = py + 30;

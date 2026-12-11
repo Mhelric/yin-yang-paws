@@ -128,14 +128,19 @@ export class Controls {
     if (this.onFirstGesture) this.onFirstGesture();
   }
 
+  /** player-chosen size of the action buttons (settings slider) */
+  sizeScale = 1;
+
   /** Recompute touch button positions for the current logical width. */
   layout(): void {
     const W = this.display.W;
     const H = this.display.H;
+    const k = this.sizeScale;
+    const q = (v: number): number => Math.round(v * k);
     this.touchButtons = [
-      { id: "jump", x: W - 44, y: H - 46, r: 30 },
-      { id: "grab", x: W - 108, y: H - 30, r: 24 },
-      { id: "purr", x: W - 92, y: H - 92, r: 20 },
+      { id: "jump", x: W - q(44), y: H - q(46), r: q(30) },
+      { id: "grab", x: W - q(108), y: H - q(30), r: q(24) },
+      { id: "purr", x: W - q(92), y: H - q(92), r: q(20) },
       { id: "emote", x: W - 50, y: 20, r: 13 },
       { id: "pause", x: W - 20, y: 20, r: 13 },
       { id: "bubble", x: 26, y: 58, r: 15 },
