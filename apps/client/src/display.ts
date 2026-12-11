@@ -12,6 +12,8 @@ export class Display {
   readonly H = VIEW_H;
   scale = 1;
   portrait = false;
+  /** portrait screen: the canvas is turned 90° with CSS so the game is always landscape */
+  rotated = false;
   /** CSS-pixel rect of the canvas, for pointer mapping */
   rect = { left: 0, top: 0, width: 1, height: 1 };
   onResize: (() => void) | null = null;
@@ -31,10 +33,15 @@ export class Display {
   }
 
   resize(): void {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    this.portrait = vh > vw * 1.05;
-    const aspect = this.portrait ? 16 / 9 : vw / Math.max(1, vh);
+    const sw = window.innerWidth;
+    const sh = window.innerHeight;
+    // In portrait we lay the game out sideways (rotated with CSS) instead of
+    // asking the player to turn the phone; touch input is un-rotated below.
+    this.rotated = sh > sw * 1.05;
+    this.portrait = false;
+    const vw = this.rotated ? sh : sw;
+    const vh = this.rotated ? sw : sh;
+    const aspect = vw / Math.max(1, vh);
     let w = Math.round((VIEW_H * aspect) / 2) * 2;
     if (w < VIEW_W_MIN) w = VIEW_W_MIN;
     if (w > VIEW_W_MAX) w = VIEW_W_MAX;
@@ -54,6 +61,7 @@ export class Display {
     const cssH = Math.floor(VIEW_H * chosen);
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
+    this.canvas.style.transform = this.rotated ? "translate(-50%, -50%) rotate(90deg)" : "translate(-50%, -50%)";
     this.ctx.imageSmoothingEnabled = false;
     const r = this.canvas.getBoundingClientRect();
     this.rect = { left: r.left, top: r.top, width: r.width || cssW, height: r.height || cssH };
@@ -62,17 +70,31 @@ export class Display {
 
   toLogical(clientX: number, clientY: number): { x: number; y: number } {
     const r = this.canvas.getBoundingClientRect();
+    if (this.rotated) {
+      // the bounding box is the rotated rect: undo the 90° clockwise turn
+      const lx = clientY - r.top; // distance from the game's left edge
+      const ly = r.right - clientX; // distance from the game's top edge
+      return {
+        x: (lx / Math.max(1, r.height)) * this.W,
+        y: (ly / Math.max(1, r.width)) * VIEW_H,
+      };
+    }
     return {
       x: ((clientX - r.left) / Math.max(1, r.width)) * this.W,
       y: ((clientY - r.top) / Math.max(1, r.height)) * VIEW_H,
     };
   }
 
+  get isFullscreen(): boolean {
+    const d = document as Document & { webkitFullscreenElement?: Element | null };
+    return !!(document.fullscreenElement || d.webkitFullscreenElement);
+  }
+
   /** Fullscreen + landscape lock (must be called from a user gesture). */
   async goFullscreen(): Promise<void> {
     const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
     try {
-      if (!document.fullscreenElement) {
+      if (!this.isFullscreen) {
         if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
         else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
       }

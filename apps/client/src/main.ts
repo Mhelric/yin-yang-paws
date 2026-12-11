@@ -18,13 +18,24 @@ function boot(): void {
     (window as unknown as { __app: App }).__app = app;
   }
 
-  // fullscreen + landscape on the first touch (phones)
-  let fsTried = false;
-  canvas.addEventListener("touchend", () => {
-    if (fsTried) return;
-    fsTried = true;
+  // Fullscreen + landscape as early as the browser allows: browsers only grant
+  // it inside a user gesture, so the very first tap/click/key does it. On touch
+  // devices any later tap re-enters fullscreen if the player left it.
+  let desktopTried = false;
+  let lastTry = 0;
+  const tryFullscreen = (touch: boolean): void => {
+    if (display.isFullscreen) return;
+    if (!touch && desktopTried) return;
+    const now = performance.now();
+    if (now - lastTry < 800) return;
+    lastTry = now;
+    desktopTried = true;
     void display.goFullscreen();
-  });
+  };
+  document.addEventListener("touchend", () => tryFullscreen(true), { capture: true, passive: true });
+  document.addEventListener("mouseup", () => tryFullscreen(false), { capture: true });
+  document.addEventListener("keydown", () => tryFullscreen(false), { capture: true });
+  document.addEventListener("fullscreenchange", () => setTimeout(() => display.resize(), 150));
 
   let acc = 0;
   let last = performance.now();
